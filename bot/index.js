@@ -15,6 +15,7 @@ import {
   saveGuildBackup,
 } from "./guildBackup.js";
 import { createCountryEmbedData, findCountryMatches, formatCountryMatches, getPublicRepresentativeNames } from "./countryLookup.js";
+import { createSummitHandlers, summitRegistrationCommand } from "./summitRegistration.js";
 import {
   Client,
   ActivityType,
@@ -71,6 +72,8 @@ const ADMISSION_CHANNEL_ID = process.env.FUMO_ADMISSION_CHANNEL_ID || PROPOSAL_C
 const WELCOME_CHANNEL_ID = process.env.FUMO_WELCOME_CHANNEL_ID || ANNOUNCEMENT_CHANNEL_ID;
 const FAREWELL_CHANNEL_ID = process.env.FUMO_FAREWELL_CHANNEL_ID || ANNOUNCEMENT_CHANNEL_ID;
 const VERIFIED_ROLE_ID = process.env.FUMO_VERIFIED_ROLE_ID || "1249427737081286687";
+const SUMMIT_APPS_SCRIPT_URL = process.env.FUMO_SUMMIT_APPS_SCRIPT_URL || "";
+const SUMMIT_SECRET = process.env.FUMO_SUMMIT_SECRET || "";
 
 function logAction(action, details = {}) {
   console.log(`[BOT_ACTION] ${JSON.stringify({ at: new Date().toISOString(), action, ...details })}`);
@@ -100,6 +103,7 @@ const commands = [
     .setName("身分組檢查")
     .setDescription("比較 FUMO 註冊名單與 Discord Server 成員")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild.toString()),
+  summitRegistrationCommand,
   new SlashCommandBuilder()
     .setName("投票狀態")
     .setDescription("查看 FUMO 官方網站 API 狀態"),
@@ -139,6 +143,14 @@ let OWNER_ID = "";
 function canManage(interaction) {
   return ADMIN_IDS.has(interaction.user.id) || Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild));
 }
+
+const summitHandlers = createSummitHandlers({
+  scriptUrl: SUMMIT_APPS_SCRIPT_URL,
+  secret: SUMMIT_SECRET,
+  canManage,
+  secretariatRoleId: SECRETARIAT_ROLE_ID,
+  councilRoleId: COUNCIL_ROLE_ID,
+});
 
 async function getOwnerId() {
   const application = await client.application.fetch();
@@ -651,6 +663,14 @@ async function handleGuildRestoreButton(interaction) {
 }
 
 async function handleInteraction(interaction) {
+  if (interaction.isButton() && interaction.customId.startsWith("fumo_summit:register:")) {
+    await summitHandlers.handleButton(interaction);
+    return;
+  }
+  if (interaction.isModalSubmit() && interaction.customId.startsWith("fumo_summit:modal:")) {
+    await summitHandlers.handleModal(interaction);
+    return;
+  }
   if (interaction.isButton() && interaction.customId.startsWith("guild_restore:")) {
     await handleGuildRestoreButton(interaction);
     return;
@@ -676,6 +696,10 @@ async function handleInteraction(interaction) {
   }
   if (!interaction.isChatInputCommand()) return;
   logAction("command.received", { command: interaction.commandName, userId: interaction.user.id, username: interaction.user.username, guildId: interaction.guildId, channelId: interaction.channelId });
+  if (interaction.commandName === "峰會報名") {
+    await summitHandlers.handleCommand(interaction);
+    return;
+  }
   if (interaction.commandName === "伺服器備份" || interaction.commandName === "伺服器還原") {
     await interaction.deferReply({ ephemeral: true });
     try {
