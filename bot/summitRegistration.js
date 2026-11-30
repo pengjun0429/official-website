@@ -4,7 +4,9 @@ import {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  LabelBuilder,
   ModalBuilder,
+  StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
   SlashCommandBuilder,
@@ -15,7 +17,7 @@ export const SUMMIT_MODAL_PREFIX = "fumo_summit:modal:";
 export const SUMMIT_SCRIPT_URL_PATTERN = /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/;
 const EVENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_FIELD_LENGTH = 100;
-const REQUEST_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 30_000;
 
 export const summitRegistrationCommand = new SlashCommandBuilder()
   .setName("峰會報名")
@@ -77,7 +79,7 @@ export function buildSummitMessage({ eventId = randomUUID(), eventTitle, eventDa
   const button = new ButtonBuilder().setCustomId(`${SUMMIT_BUTTON_PREFIX}${eventId}`).setLabel("填寫峰會報名").setStyle(ButtonStyle.Primary);
   const embed = new EmbedBuilder()
     .setTitle(`線下峰會報名｜${title}`)
-    .setDescription("請按下按鈕填寫公開顯示名稱與國家／組織。報名資料將公開顯示於試算表，請勿提供姓名、電話、電子郵件或其他個人資料。")
+    .setDescription("請按下按鈕填寫公開顯示名稱、國家／組織，並選擇是否需要引導。報名資料將公開顯示於試算表，請勿提供姓名、電話、電子郵件或其他個人資料。")
     .addFields(
       { name: "活動標題", value: title },
       { name: "時間", value: date },
@@ -88,10 +90,21 @@ export function buildSummitMessage({ eventId = randomUUID(), eventTitle, eventDa
   return { eventId, content: "FUMO 線下峰會報名（資料將公開於試算表，請勿提供個資）", embeds: [embed], components: [new ActionRowBuilder().addComponents(button)], allowedMentions: { parse: [] } };
 }
 
-function registrationModal(eventId) {
-  return new ModalBuilder().setCustomId(`${SUMMIT_MODAL_PREFIX}${eventId}`).setTitle("線下峰會報名").addComponents(
-    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("displayName").setLabel("公開顯示名稱").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(MAX_FIELD_LENGTH)),
-    new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("country").setLabel("國家／組織").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(MAX_FIELD_LENGTH)),
+export function buildSummitRegistrationModal(eventId) {
+  const guidanceSelect = new StringSelectMenuBuilder()
+    .setCustomId("needsGuidance")
+    .setPlaceholder("請選擇是或否")
+    .setMinValues(1)
+    .setMaxValues(1)
+    .setRequired(true)
+    .addOptions(
+      { label: "是，需要引導", value: "是" },
+      { label: "否，不需要引導", value: "否" },
+    );
+  return new ModalBuilder().setCustomId(`${SUMMIT_MODAL_PREFIX}${eventId}`).setTitle("線下峰會報名").addLabelComponents(
+    new LabelBuilder().setLabel("公開顯示名稱").setTextInputComponent(new TextInputBuilder().setCustomId("displayName").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(MAX_FIELD_LENGTH)),
+    new LabelBuilder().setLabel("國家／組織").setTextInputComponent(new TextInputBuilder().setCustomId("country").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(MAX_FIELD_LENGTH)),
+    new LabelBuilder().setLabel("是否需要引導").setDescription("請選擇「是」或「否」").setStringSelectMenuComponent(guidanceSelect),
   );
 }
 
@@ -146,7 +159,7 @@ export function createSummitHandlers({ scriptUrl, secret, canManage, secretariat
       const eventId = getSummitEventId(interaction.customId);
       const source = await readSourceMessage(interaction);
       if (!eventId || !source || source.guildId !== interaction.guildId || source.author?.id !== interaction.client.user.id || !findRegistrationButton(source, eventId) || !messageEventData(source, eventId)) return interaction.reply({ content: "此報名訊息無效或已失效。", ephemeral: true });
-      await interaction.showModal(registrationModal(eventId));
+      await interaction.showModal(buildSummitRegistrationModal(eventId));
     },
     async handleModal(interaction) {
       if (!interaction.guildId || !interaction.message?.guildId) return interaction.reply({ content: "此報名只能在 Discord Server 中使用。", ephemeral: true });
@@ -157,7 +170,20 @@ export function createSummitHandlers({ scriptUrl, secret, canManage, secretariat
       try {
         const event = messageEventData(source, eventId);
         if (!event) throw new Error("找不到活動資料");
-        const registration = { ...event, guildId: interaction.guildId, channelId: interaction.channelId, messageId: interaction.message.id, userId: interaction.user.id, userTag: String(interaction.user.tag || interaction.user.username || "unknown").slice(0, 100), displayName: cleanSummitInput(interaction.fields.getTextInputValue("displayName"), "公開顯示名稱"), country: cleanSummitInput(interaction.fields.getTextInputValue("country"), "國家／組織"), submittedAt: new Date().toISOString() };
+        const guidanceValues = interaction.fields.getStringSelectValues("needsGuidance");
+        if (guidanceValues.length !== 1 || !["是", "否"].includes(guidanceValues[0])) throw new Error("請選擇是否需要引導");
+        const registration = {
+          ...event,
+          guildId: interaction.guildId,
+          channelId: interaction.channelId,
+          messageId: interaction.message.id,
+          userId: interaction.user.id,
+          userTag: String(interaction.user.tag || interaction.user.username || "unknown").slice(0, 100),
+          displayName: cleanSummitInput(interaction.fields.getTextInputValue("displayName"), "公開顯示名稱"),
+          country: cleanSummitInput(interaction.fields.getTextInputValue("country"), "國家／組織"),
+          needsGuidance: guidanceValues[0],
+          submittedAt: new Date().toISOString(),
+        };
         const result = await postRegistration({ url: scriptUrl, secret, registration, fetchImpl });
         await interaction.editReply(result.duplicate ? "你已報名過這場活動，沒有重複新增。" : "報名成功！資料將公開顯示於試算表。請勿提供個資。");
       } catch (error) {

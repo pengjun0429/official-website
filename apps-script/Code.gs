@@ -5,14 +5,16 @@
 var SUMMIT_SPREADSHEET_ID = '1ebE_1cZa2nqcdPwrFq_60wmElO1GDNtoG8zFPciqHFo';
 var SUMMIT_SHEET_NAME = '峰會報名';
 var SUMMIT_SETUP_PROPERTY = 'FUMO_SUMMIT_SETUP_COMPLETE';
-var SUMMIT_HEADERS = [
+var SUMMIT_PREVIOUS_HEADERS = [
   'eventId', 'eventTitle', 'eventDate', 'eventLocation', 'guildId', 'channelId',
   'messageId', 'userId', 'userTag', 'displayName', 'country', 'submittedAt'
 ];
+var SUMMIT_HEADERS = SUMMIT_PREVIOUS_HEADERS.concat(['是否需要引導']);
+var SUMMIT_FIELD_KEYS = SUMMIT_PREVIOUS_HEADERS.concat(['needsGuidance']);
 var MAX_LENGTHS = {
   eventId: 128, eventTitle: 200, eventDate: 80, eventLocation: 200,
   guildId: 64, channelId: 64, messageId: 64, userId: 64, userTag: 100,
-  displayName: 100, country: 100, submittedAt: 80
+  displayName: 100, country: 100, submittedAt: 80, needsGuidance: 1
 };
 
 /** Run once by the project owner before deploying or enabling the Bot. */
@@ -29,9 +31,12 @@ function setupSummitRegistration() {
     sheet = spreadsheet.insertSheet(SUMMIT_SHEET_NAME);
     sheet.getRange(1, 1, 1, SUMMIT_HEADERS.length).setValues([SUMMIT_HEADERS]);
   } else {
-    var lastColumn = Math.max(sheet.getLastColumn(), SUMMIT_HEADERS.length);
-    var actual = sheet.getRange(1, 1, 1, lastColumn).getDisplayValues()[0];
-    if (actual.length !== SUMMIT_HEADERS.length || !sameArray_(actual, SUMMIT_HEADERS)) {
+    var actualColumnCount = sheet.getLastColumn();
+    var actual = actualColumnCount > 0 ? sheet.getRange(1, 1, 1, actualColumnCount).getDisplayValues()[0] : [];
+    if (sameArray_(actual, SUMMIT_PREVIOUS_HEADERS)) {
+      // Add only the new field to the dedicated summit sheet; preserve every existing row.
+      sheet.getRange(1, actual.length + 1, 1, 1).setValues([[SUMMIT_HEADERS[SUMMIT_HEADERS.length - 1]]]);
+    } else if (!sameArray_(actual, SUMMIT_HEADERS)) {
       throw new Error('峰會報名 exists with an unexpected header; no data was changed.');
     }
   }
@@ -76,7 +81,7 @@ function doPost(e) {
           }
         }
       }
-      var values = SUMMIT_HEADERS.map(function (key) { return safeCell_(registration[key]); });
+      var values = SUMMIT_FIELD_KEYS.map(function (key) { return safeCell_(registration[key]); });
       sheet.getRange(lastRow + 1, 1, 1, values.length).setValues([values]);
       return jsonResponse_({ ok: true, duplicate: false });
     } finally {
@@ -98,11 +103,12 @@ function parseBody_(event) {
 function validateRegistration_(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('missing registration');
   var output = {};
-  for (var i = 0; i < SUMMIT_HEADERS.length; i++) {
-    var key = SUMMIT_HEADERS[i];
+  for (var i = 0; i < SUMMIT_FIELD_KEYS.length; i++) {
+    var key = SUMMIT_FIELD_KEYS[i];
     if (typeof input[key] !== 'string') throw new Error('field must be string');
     var value = input[key].trim();
     if (!value || value.length > MAX_LENGTHS[key]) throw new Error('field invalid');
+    if (key === 'needsGuidance' && value !== '是' && value !== '否') throw new Error('guidance choice invalid');
     output[key] = value;
   }
   return output;
