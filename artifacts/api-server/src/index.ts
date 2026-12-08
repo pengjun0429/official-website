@@ -1,6 +1,5 @@
 import app from "./app";
 import { logger } from "./lib/logger";
-import { seedDefaultAdmin } from "./routes/votes";
 
 const rawPort = process.env["PORT"];
 
@@ -24,6 +23,4 @@ app.listen(port, (err) => {
 
   logger.info({ port }, "Server listening");
 
-  // Seed default super-admin asynchronously after server starts
-  seedDefaultAdmin().catch((e) => logger.error({ err: e }, "seedDefaultAdmin failed"));
 });
