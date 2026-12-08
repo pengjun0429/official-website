@@ -543,9 +543,9 @@ app.get("/api/auth/discord/callback", async c => {
   return discordResultResponse("/login", "login", redirectUri, [sessionCookie(session.raw, session.maxAge), clearCookie]);
 });
 
-app.get("/api/members", async c => { try { return c.json({ ...(await members()), cached: Boolean(membersCache), lastUpdated: membersCache ? new Date(membersCache.at).toISOString() : null }); } catch (e) { return c.json({ error: "Failed to fetch member states", message: String(e) }, 500); } });
-app.get("/api/voters", async c => { try { return c.json(await voters()); } catch (e) { return c.json({ error: "Failed to fetch voters", message: String(e) }, 500); } });
-app.get("/api/staff-report", async c => { try { const staff = await staffRoster(); return c.json({ staff, lastUpdated: new Date().toISOString() }); } catch (e) { return c.json({ error: "Failed to fetch staff report", message: String(e) }, 500); } });
+app.get("/api/members", async c => { try { return c.json({ ...(await members()), cached: Boolean(membersCache), lastUpdated: membersCache ? new Date(membersCache.at).toISOString() : null }); } catch (error) { console.error("Failed to fetch member states", error); return c.json({ error: "無法載入成員國資料，請稍後再試。" }, 502); } });
+app.get("/api/voters", async c => { try { return c.json((await voters()).map(voter => ({ countryName: voter.countryName, reps: voter.reps.map(rep => ({ name: rep.name })) }))); } catch (error) { console.error("Failed to fetch voters", error); return c.json({ error: "無法載入代表資料，請稍後再試。" }, 502); } });
+app.get("/api/staff-report", async c => { try { const staff = await staffRoster(); return c.json({ staff, lastUpdated: new Date().toISOString() }); } catch (error) { console.error("Failed to fetch staff report", error); return c.json({ error: "無法載入工作人員資料，請稍後再試。" }, 502); } });
 app.get("/api/partners", async c => { try { return c.json(await partnerOrganizations(), 200, { "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=300" }); } catch { return c.json({ error: "無法載入合作組織名錄，請稍後再試。" }, 502, { "Cache-Control": "no-store" }); } });
 app.get("/api/vote-records", async c => {
   try {
@@ -1014,7 +1014,7 @@ app.post("/api/auth/login", async c => {
   return json(publicUser({ ...a, voter_name: registration.voterName, country_name: registration.countryName }), 200, { "Set-Cookie": sessionCookie(session.raw, session.maxAge) });
 });
 app.post("/api/auth/logout", async c => { const token = cookieValue(c, SESSION_COOKIE); if (token) await c.env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").bind(await sessionHash(token)).run(); return json({ success: true }, 200, { "Set-Cookie": clearSessionCookie() }); });
-app.post("/api/auth/change-password", async c => { const body = z.object({ oldPassword: z.string().min(1), newPassword: z.string().min(4) }).safeParse(await parseJson(c)); if (!body.success) return c.json({ error: "Invalid input" }, 400); const a = await currentAccount(c); if (!a || !(await verifyPassword(body.data.oldPassword, a.password_hash))) return c.json({ error: "Incorrect current password." }, 403); await c.env.DB.prepare("UPDATE voter_accounts SET password_hash = ?, updated_at = datetime('now') WHERE voter_id = ?").bind(await hashPassword(body.data.newPassword), a.voter_id).run(); return c.json({ success: true }); });
+app.post("/api/auth/change-password", async c => { const body = z.object({ oldPassword: z.string().min(1), newPassword: z.string().min(4) }).safeParse(await parseJson(c)); if (!body.success) return c.json({ error: "Invalid input" }, 400); const a = await currentAccount(c); if (!a || !(await verifyPassword(body.data.oldPassword, a.password_hash))) return c.json({ error: "Incorrect current password." }, 403); await c.env.DB.prepare("UPDATE voter_accounts SET password_hash = ?, updated_at = datetime('now') WHERE voter_id = ?").bind(await hashPassword(body.data.newPassword), a.voter_id).run(); const session = await createSession(c.env.DB, a.voter_id); return json({ success: true }, 200, { "Set-Cookie": sessionCookie(session.raw, session.maxAge) }); });
 
 async function requireAdmin(db: D1Database, voterId: string, level: number) { const a = await account(db, voterId); return a && a.admin_level >= level ? a : null; }
 async function readBotPresence(db: D1Database) {
@@ -1110,6 +1110,7 @@ app.post("/api/admin/accounts", async c => {
   const statements: D1PreparedStatement[] = [];
   if (body.data.newPassword) {
     statements.push(c.env.DB.prepare("UPDATE voter_accounts SET password_hash = ?, updated_at = datetime('now') WHERE voter_id = ?").bind(await hashPassword(body.data.newPassword), body.data.voterId));
+    statements.push(c.env.DB.prepare("DELETE FROM auth_sessions WHERE voter_id = ?").bind(body.data.voterId));
     statements.push(auditStatement(c.env.DB, actor, "account.password_reset", "account", body.data.voterId, { targetName: target.voter_name }));
   }
   if (body.data.adminLevel !== undefined) {

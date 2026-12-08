@@ -148,15 +148,22 @@ export function validateWebhookUrl(raw: string): { ok: true; url: string } | { o
   if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local") || hostname.endsWith(".internal")) {
     return { ok: false, error: "Webhook 網址不可指向內部網路。" };
   }
-  if (isPrivateHost(hostname)) return { ok: false, error: "Webhook 網址不可指向內部網路。" };
+  if (isPrivateHost(hostname) || isDnsRebindingHost(hostname)) return { ok: false, error: "Webhook 網址不可指向內部網路。" };
   return { ok: true, url: parsed.toString() };
+}
+
+function isDnsRebindingHost(hostname: string): boolean {
+  const normalized = hostname.replace(/\.$/, "");
+  return ["nip.io", "sslip.io", "xip.io", "localtest.me", "lvh.me", "vcap.me"].some(suffix => normalized === suffix || normalized.endsWith(`.${suffix}`));
 }
 
 function isPrivateHost(hostname: string): boolean {
   const bare = hostname.replace(/^\[|\]$/g, "");
   if (bare.includes(":")) return true; // IPv6 literals are not supported as webhook targets.
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(bare)) return false;
-  const [a, b] = bare.split(".").map(Number);
+  const octets = bare.split(".").map(Number);
+  if (octets.some(value => !Number.isInteger(value) || value < 0 || value > 255)) return true;
+  const [a, b] = octets;
   if (a === 0 || a === 10 || a === 127) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
