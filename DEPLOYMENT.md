@@ -81,7 +81,7 @@ Pages Functions 必須放在 repository root 的 `functions/` 目錄，而非前
 - D1 migrations 會建立投票、選票、帳戶、登入 session 與管理操作紀錄資料表；新增 Worker 功能前應先套用相應 migration。
 - 文件工作區需先套用 `artifacts/api-worker/migrations/0013_fumo_document_workspace.sql`，再部署 Worker；此 migration 只新增文件與分享資料表。主站 `/documents/` 會使用既有 FUMO session，公開 `/share/:id` 頁面不要求登入。
 - Worker 使用 Web Crypto PBKDF2 儲存密碼雜湊，不依賴 Node.js native module。
-- 不會自動建立預設超級管理員。請透過既有安全的管理流程建立第一個管理員帳號，並確認部署後資料庫中沒有使用弱密碼的舊管理員帳號。
+- 第一次部署後請立即修改預設超級管理員密碼；預設帳號仍沿用既有 Discord ID，密碼為 `changeme`。
 - 成員與投票資格資料仍由公開 Google Sheet 讀取；投票與帳戶資料則完全寫入 D1。
 
 ## 6. Wispbyte Node.js Discord Bot

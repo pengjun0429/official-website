@@ -26,6 +26,7 @@ const ADMIN_LEVEL_TIER2 = 2;
 const ADMIN_LEVEL_SUPER = 9;
 const PBKDF2_ITERATIONS = 120_000;
 
+let seeded = false;
 let voterCache: { data: VoterRecord[]; timestamp: number } | null = null;
 let memberCache: { data: { memberStates: MemberState[]; observerStates: MemberState[]; allStates: MemberState[] }; timestamp: number } | null = null;
 const CACHE_TTL = 5 * 60 * 1000;
@@ -207,6 +208,18 @@ async function getAccount(env: Env, voterId: string): Promise<Row | null> {
   return env.DB.prepare("SELECT * FROM voter_accounts WHERE voter_id = ? LIMIT 1").bind(voterId).first<Row>();
 }
 
+async function ensureDefaultAdmin(env: Env): Promise<void> {
+  if (seeded) return;
+  const existing = await getAccount(env, DEFAULT_ADMIN_ID);
+  if (!existing) {
+    await env.DB.prepare("INSERT INTO voter_accounts (voter_id, voter_name, country_name, password_hash, admin_level, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(DEFAULT_ADMIN_ID, "系統最高管理員", "FUMO", await hashPassword("changeme"), ADMIN_LEVEL_SUPER, now(), now()).run();
+  } else if (Number(existing.admin_level) < ADMIN_LEVEL_SUPER) {
+    await env.DB.prepare("UPDATE voter_accounts SET admin_level = ?, updated_at = ? WHERE voter_id = ?").bind(ADMIN_LEVEL_SUPER, now(), DEFAULT_ADMIN_ID).run();
+  }
+  seeded = true;
+}
+
 async function requireAdmin(env: Env, voterId: string, level: number): Promise<Row | null> {
   const account = await getAccount(env, voterId);
   return account && Number(account.admin_level) >= level ? account : null;
@@ -381,6 +394,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
+      await ensureDefaultAdmin(env);
       return await handleApi(request, env);
     } catch (cause) {
       console.error(cause);

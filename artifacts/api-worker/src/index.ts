@@ -71,9 +71,9 @@ const REGISTRATION_GID = "948800346";
 const PARTNERS_GID = "1745343944";
 const SECRETARIAT_ROSTER_GID = "1939375804";
 const COUNCIL_ROSTER_GID = "504385056";
-const DEFAULT_ADMIN_ID = "1406117683220709486";
 const HISTORICAL_VOTES_SPECIAL_GID = "1639143639";
 const HISTORICAL_VOTES_STANDARD_GID = "248931932";
+const DEFAULT_ADMIN_ID = "1406117683220709486";
 const ADMIN_NONE = 0;
 const ADMIN_TIER1 = 1;
 const ADMIN_TIER2 = 2;
@@ -86,10 +86,6 @@ const DOCUMENT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_DOCUMENT_CHARS = 200000;
 const MAX_SHARE_CHARS = 24000;
 const GOOGLE_STATE_COOKIE = "fumo_google_oauth_state";
-const CSRF_COOKIE = "__Host-fumo_csrf";
-const LOGIN_RATE_LIMIT = 5;
-const LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 const DEFAULT_GOOGLE_REDIRECT_URI = "https://www.micronationfumo.org/api/auth/google/callback";
 const DISCORD_STATE_COOKIE = "fumo_discord_oauth_state";
 const DEFAULT_DISCORD_REDIRECT_URI = "https://www.micronationfumo.org/api/auth/discord/callback";
@@ -273,30 +269,8 @@ function fromB64(value: string) { const s = atob(value); return Uint8Array.from(
 function cookieValue(c: any, name: string) { const header = c.req.header("Cookie") || ""; const match = header.split(";").map((v: string) => v.trim()).find((v: string) => v.startsWith(`${name}=`)); return match ? decodeURIComponent(match.slice(name.length + 1)) : null; }
 function hex(bytes: Uint8Array) { return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""); }
 async function sessionHash(token: string) { return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(token)))); }
-function sessionCookie(token: string, maxAge: number) { return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Max-Age=${maxAge}; Path=/; HttpOnly; Secure; SameSite=Lax`; }
-function clearSessionCookie() { return `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`; }
-function csrfCookie(token: string) { return `${CSRF_COOKIE}=${encodeURIComponent(token)}; Max-Age=${SESSION_TTL_DAYS * 86400}; Path=/; Secure; SameSite=Lax`; }
-function randomCsrfToken() { return toB64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
-function safeTokenEqual(left: string | null, right: string | null) { return Boolean(left && right && left.length === right.length && left === right); }
-function loginClientKey(c: any) { return c.req.header("CF-Connecting-IP") || "unknown"; }
-function loginRateStatus(keys: string[]) {
-  const now = Date.now();
-  for (const key of keys) {
-    const entry = loginAttempts.get(key);
-    if (entry && entry.resetAt > now && entry.count >= LOGIN_RATE_LIMIT) return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-    if (entry && entry.resetAt <= now) loginAttempts.delete(key);
-  }
-  return 0;
-}
-function recordLoginFailure(keys: string[]) {
-  const now = Date.now();
-  for (const key of keys) {
-    const entry = loginAttempts.get(key);
-    if (!entry || entry.resetAt <= now) loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_RATE_WINDOW_MS });
-    else entry.count += 1;
-  }
-}
-function clearLoginFailures(keys: string[]) { for (const key of keys) loginAttempts.delete(key); }
+function sessionCookie(token: string, maxAge: number) { return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Max-Age=${maxAge}; Path=/; HttpOnly; Secure; SameSite=None`; }
+function clearSessionCookie() { return `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=None`; }
 async function createSession(db: D1Database, voterId: string) { const raw = toB64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); const hash = await sessionHash(raw); const days = SESSION_TTL_DAYS; await db.prepare("DELETE FROM auth_sessions WHERE expires_at <= datetime('now') OR voter_id = ?").bind(voterId).run(); await db.prepare("INSERT INTO auth_sessions (token_hash, voter_id, expires_at) VALUES (?, ?, datetime('now', ?))").bind(hash, voterId, `+${days} days`).run(); return { raw, maxAge: days * 86400 }; }
 async function currentAccount(c: any): Promise<Account | null> { const token = cookieValue(c, SESSION_COOKIE); if (!token) return null; const row = await c.env.DB.prepare("SELECT a.* FROM auth_sessions s JOIN voter_accounts a ON a.voter_id = s.voter_id WHERE s.token_hash = ? AND s.expires_at > datetime('now')").bind(await sessionHash(token)).first() as Account | null; return row ?? null; }
 function publicUser(a: Account) { return { voterId: a.voter_id, voterName: a.voter_name, countryName: a.country_name, adminLevel: a.admin_level }; }
@@ -355,23 +329,27 @@ function fireVoteEvent(c: any, event: WebhookEvent, vote: VoteRow, options: { ba
 let lastNotificationSweepAt = 0;
 
 const app: App = new Hono();
-app.use("/*", async (c, next) => { const origin = c.req.header("Origin"); const allowed = (c.env.CORS_ORIGIN || "").split(",").map(v => v.trim()).filter(Boolean); return cors({ origin: origin && (allowed.length === 0 || allowed.includes(origin)) ? origin : (allowed[0] || "https://fumo-api.micronationfumo.workers.dev"), credentials: true, allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allowHeaders: ["Content-Type", "X-CSRF-Token"] })(c, next); });
+app.use("/*", async (c, next) => { const origin = c.req.header("Origin"); const allowed = (c.env.CORS_ORIGIN || "").split(",").map(v => v.trim()).filter(Boolean); return cors({ origin: origin && (allowed.length === 0 || allowed.includes(origin)) ? origin : (allowed[0] || "https://fumo-api.micronationfumo.workers.dev"), credentials: true, allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allowHeaders: ["Content-Type"] })(c, next); });
 app.use("/*", async (c, next) => {
-  const method = c.req.method.toUpperCase();
-  const publicAuth = ["/api/auth/login", "/api/auth/register"].includes(c.req.path);
-  const internalBot = c.req.path.startsWith("/api/internal/bot/") && Boolean(c.req.header("Authorization"));
-  if (!["GET", "HEAD", "OPTIONS"].includes(method) && !publicAuth && !internalBot) {
-    const supplied = c.req.header("X-CSRF-Token") || null;
-    const stored = cookieValue(c, CSRF_COOKIE);
-    if (!safeTokenEqual(supplied, stored)) {
-      const response = c.json({ error: "csrf_validation_failed" }, 403);
-      if (!stored) response.headers.append("Set-Cookie", csrfCookie(randomCsrfToken()));
-      return response;
+  // Health checks must stay independent from database bootstrap so deployment
+  // and D1 binding problems remain diagnosable instead of becoming opaque 500s.
+  if (c.req.path === "/api/healthz") return next();
+  try {
+    const existing = await account(c.env.DB, DEFAULT_ADMIN_ID);
+    if (!existing) {
+      await c.env.DB.prepare("INSERT OR IGNORE INTO voter_accounts (voter_id, voter_name, country_name, password_hash, admin_level) VALUES (?, ?, ?, ?, ?)")
+        .bind(DEFAULT_ADMIN_ID, "系統最高管理員", "FUMO", await hashPassword("changeme"), ADMIN_SUPER)
+        .run();
+    } else if (existing.admin_level < ADMIN_SUPER) {
+      await c.env.DB.prepare("UPDATE voter_accounts SET admin_level = ?, updated_at = datetime('now') WHERE voter_id = ?")
+        .bind(ADMIN_SUPER, DEFAULT_ADMIN_ID)
+        .run();
     }
+  } catch (error) {
+    console.error("D1 bootstrap failed", error);
+    return c.json({ error: "Database initialization failed", message: String(error) }, 500);
   }
-  const response = await next();
-  if (!cookieValue(c, CSRF_COOKIE)) response.headers.append("Set-Cookie", csrfCookie(randomCsrfToken()));
-  return response;
+  return next();
 });
 app.get("/api/healthz", c => {
   // Health checks double as a safety net for time-driven vote notifications when
@@ -990,27 +968,21 @@ app.get("/api/auth/me", async c => { const a = await currentAccount(c); return a
 app.post("/api/auth/login", async c => {
   const body = z.object({ voterId: z.string().trim().min(1), password: z.string().min(1) }).safeParse(await parseJson(c));
   if (!body.success) return c.json({ error: "Invalid input" }, 400);
-  const clientKey = loginClientKey(c);
-  const accountKey = `${clientKey}:${body.data.voterId}`;
-  const retryAfter = loginRateStatus([clientKey, accountKey]);
-  if (retryAfter > 0) return c.json({ error: "登入嘗試過於頻繁，請稍後再試。" }, 429, { "Retry-After": String(retryAfter), "Cache-Control": "no-store" });
-  const failed = (status: 403 | 503, payload: Record<string, string>) => { recordLoginFailure([clientKey, accountKey]); return c.json(payload, status, { "Cache-Control": "no-store" }); };
   let registration: RegistrationEntry | null;
   try {
     registration = findRegistrationById(await registrations(), body.data.voterId);
   } catch {
     return c.json({ error: "無法驗證目前官方註冊名單，請稍後再試。" }, 503, { "Cache-Control": "no-store" });
   }
-  if (!registration) return failed(403, { error: "登入資料不正確。" });
+  if (!registration) return c.json({ error: "此 ID 不在目前官方註冊名單中，無法登入。" }, 403);
   const a = await account(c.env.DB, body.data.voterId);
-  if (!a) return failed(403, { error: "登入資料不正確。" });
-  if (!(await verifyPassword(body.data.password, a.password_hash))) return failed(403, { error: "登入資料不正確。" });
+  if (!a) return c.json({ error: "Account not found. Please register first." }, 403);
+  if (!(await verifyPassword(body.data.password, a.password_hash))) return c.json({ error: "Incorrect password." }, 403);
   if (a.voter_name !== registration.voterName || a.country_name !== registration.countryName) {
     await c.env.DB.prepare("UPDATE voter_accounts SET voter_name = ?, country_name = ?, updated_at = datetime('now') WHERE voter_id = ?")
       .bind(registration.voterName, registration.countryName, a.voter_id).run();
   }
   const session = await createSession(c.env.DB, a.voter_id);
-  clearLoginFailures([clientKey, accountKey]);
   return json(publicUser({ ...a, voter_name: registration.voterName, country_name: registration.countryName }), 200, { "Set-Cookie": sessionCookie(session.raw, session.maxAge) });
 });
 app.post("/api/auth/logout", async c => { const token = cookieValue(c, SESSION_COOKIE); if (token) await c.env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").bind(await sessionHash(token)).run(); return json({ success: true }, 200, { "Set-Cookie": clearSessionCookie() }); });
