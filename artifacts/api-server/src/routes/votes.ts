@@ -126,31 +126,6 @@ async function getAccount(voterId: string) {
   return rows[0] || null;
 }
 
-// Seed the default super-admin on startup
-export async function seedDefaultAdmin() {
-  try {
-    const existing = await getAccount(DEFAULT_ADMIN_ID);
-    if (!existing) {
-      const hash = await hashPassword("changeme");
-      await db.insert(voterAccountsTable).values({
-        voterId: DEFAULT_ADMIN_ID,
-        voterName: "系統最高管理員",
-        countryName: "FUMO",
-        passwordHash: hash,
-        adminLevel: ADMIN_LEVEL_SUPER,
-      });
-      logger.info("Default super-admin account created (password: changeme)");
-    } else if (existing.adminLevel < ADMIN_LEVEL_SUPER) {
-      await db.update(voterAccountsTable)
-        .set({ adminLevel: ADMIN_LEVEL_SUPER })
-        .where(eq(voterAccountsTable.voterId, DEFAULT_ADMIN_ID));
-      logger.info("Default super-admin account promoted to super level");
-    }
-  } catch (err) {
-    logger.error({ err }, "Failed to seed default admin");
-  }
-}
-
 // Schemas
 const createVoteSchema = z.object({
   name: z.string().min(1),

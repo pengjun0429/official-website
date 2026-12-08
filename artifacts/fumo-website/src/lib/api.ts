@@ -19,7 +19,13 @@ export function discordOAuthStartUrl(mode: "login" | "link"): string {
 }
 
 export function apiFetch(path: string, init: RequestInit = {}) {
-  return fetch(apiUrl(path), { ...init, credentials: "include" });
+  const method = (init.method || "GET").toUpperCase();
+  const headers = new Headers(init.headers);
+  if (typeof document !== "undefined" && !["GET", "HEAD", "OPTIONS"].includes(method)) {
+    const csrf = document.cookie.split(";").map(value => value.trim()).find(value => value.startsWith("__Host-fumo_csrf="));
+    if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf.slice("__Host-fumo_csrf=".length)));
+  }
+  return fetch(apiUrl(path), { ...init, headers, credentials: "include" });
 }
 
 export interface BotChannel { id: string; name: string; type: number; }
