@@ -369,7 +369,9 @@ app.use("/*", async (c, next) => {
       return response;
     }
   }
-  const response = await next();
+  // Hono's next() resolves to the context, not the downstream Response.
+  await next();
+  const response = c.res;
   if (!cookieValue(c, CSRF_COOKIE)) response.headers.append("Set-Cookie", csrfCookie(randomCsrfToken()));
   return response;
 });
