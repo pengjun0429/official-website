@@ -6,6 +6,7 @@ import { processDueVoteAnnouncements, voteAnnouncementMarker } from "./voteAnnou
 import { buildVoteAnnouncementRoleOptions, getVoteAnnouncementConfig } from "./voteAnnouncementConfig.js";
 import { extractApplicationOwnerId, isBotOwner } from "./ownerAuth.js";
 import { buildBotPresenceOptions, isValidBotPresenceActivity, resolveBotPresenceActivity } from "./presence.js";
+import { applyServerMute, getVoiceModerationTargets } from "./voiceModeration.js";
 import {
   createGuildBackup,
   getBackupDirectory,
@@ -134,14 +135,25 @@ const commands = [
     .setName("伺服器還原")
     .setDescription("從本機最新備份或 JSON 檔建立伺服器架構（僅限 Bot 應用程式擁有者）")
     .addAttachmentOption(option => option.setName("備份檔").setDescription("選填；上傳先前下載的伺服器備份 JSON 檔").setRequired(false)),
+  new SlashCommandBuilder()
+    .setName("語音靜音")
+    .setDescription("不加入語音頻道，對目前在語音中的一般成員執行伺服器靜音或解除靜音")
+    .addStringOption(option => option.setName("操作").setDescription("選擇伺服器端靜音操作").setRequired(true)
+      .addChoices({ name: "伺服器靜音", value: "mute" }, { name: "解除伺服器靜音", value: "unmute" }))
+    .setDefaultMemberPermissions(PermissionFlagsBits.MuteMembers.toString()),
 ].map(command => command.toJSON());
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent] });
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent] });
 const pendingGuildRestores = new Map();
+const pendingVoiceModerations = new Map();
 let OWNER_ID = "";
 
 function canManage(interaction) {
   return ADMIN_IDS.has(interaction.user.id) || Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild));
+}
+
+function canManageVoice(interaction) {
+  return ADMIN_IDS.has(interaction.user.id) || Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.MuteMembers));
 }
 
 const summitHandlers = createSummitHandlers({
@@ -662,6 +674,76 @@ async function handleGuildRestoreButton(interaction) {
   }
 }
 
+function prunePendingVoiceModerations() {
+  const now = Date.now();
+  for (const [id, pending] of pendingVoiceModerations) {
+    if (pending.expiresAt <= now) pendingVoiceModerations.delete(id);
+  }
+}
+
+async function handleVoiceModerationButton(interaction) {
+  const [, action, moderationId] = interaction.customId.split(":");
+  const pending = pendingVoiceModerations.get(moderationId);
+  if (!pending || pending.expiresAt <= Date.now()) {
+    pendingVoiceModerations.delete(moderationId);
+    await interaction.reply({ content: "這個語音操作確認已失效；請重新執行 /語音靜音。", ephemeral: true });
+    return;
+  }
+  if (interaction.user.id !== pending.userId || interaction.guildId !== pending.guildId) {
+    await interaction.reply({ content: "只有發起此操作的管理員可以確認或取消。", ephemeral: true });
+    return;
+  }
+  if (action !== "confirm" && action !== "cancel") {
+    await interaction.reply({ content: "無效的語音操作。", ephemeral: true });
+    return;
+  }
+  if (action === "cancel") {
+    pendingVoiceModerations.delete(moderationId);
+    await interaction.update({ content: "已取消，沒有變更任何成員的伺服器靜音狀態。", components: [] });
+    return;
+  }
+
+  await interaction.deferUpdate();
+  pendingVoiceModerations.delete(moderationId);
+  if (!interaction.guild || !canManageVoice(interaction)) {
+    await interaction.editReply({ content: "你目前沒有 Mute Members 權限，操作已取消。", components: [] });
+    return;
+  }
+
+  try {
+    const botMember = interaction.guild.members.me || await interaction.guild.members.fetchMe().catch(() => null);
+    if (!botMember?.permissions.has(PermissionFlagsBits.MuteMembers)) {
+      await interaction.editReply({ content: "Bot 缺少 Mute Members 權限，沒有變更任何成員。", components: [] });
+      return;
+    }
+    const targetIds = pending.memberIds;
+    const targets = getVoiceModerationTargets(interaction.guild.voiceStates, pending.muted)
+      .filter(member => targetIds.has(member.id));
+    if (!targets.length) {
+      await interaction.editReply({ content: "預覽中的成員已離開語音，或靜音狀態已改變；目前沒有成員需要變更。", components: [] });
+      return;
+    }
+
+    const actionName = pending.muted ? "伺服器靜音" : "解除伺服器靜音";
+    const result = await applyServerMute(targets, pending.muted, `${actionName} via /語音靜音 by ${interaction.user.id}`);
+    logAction("voice.server_mute.completed", {
+      userId: interaction.user.id,
+      guildId: interaction.guildId,
+      muted: pending.muted,
+      targetCount: targets.length,
+      succeeded: result.succeeded,
+      failed: result.failed,
+    });
+    const details = [`${actionName}完成：成功 ${result.succeeded} 人，失敗 ${result.failed} 人。`];
+    if (result.failed) details.push("失敗通常是目標已離開語音，或 Bot 的身分組／伺服器權限不足。請確認 Bot 有 Mute Members，且最高身分組高於目標成員。");
+    await interaction.editReply({ content: details.join("\n"), components: [] });
+  } catch (error) {
+    console.error("Voice server mute failed", error?.stack || error);
+    logAction("voice.server_mute.failed", { userId: interaction.user.id, guildId: interaction.guildId, muted: pending.muted, error: String(error) });
+    await interaction.editReply({ content: "語音靜音操作失敗，請確認 Bot 權限與目標成員的身分組順序後重試。", components: [] });
+  }
+}
+
 async function handleInteraction(interaction) {
   if (interaction.isButton() && interaction.customId.startsWith("fumo_summit:register:")) {
     await summitHandlers.handleButton(interaction);
@@ -673,6 +755,10 @@ async function handleInteraction(interaction) {
   }
   if (interaction.isButton() && interaction.customId.startsWith("guild_restore:")) {
     await handleGuildRestoreButton(interaction);
+    return;
+  }
+  if (interaction.isButton() && interaction.customId.startsWith("voice_moderation:")) {
+    await handleVoiceModerationButton(interaction);
     return;
   }
   if (interaction.isButton() && interaction.customId === "fumo_verify_member") {
@@ -854,6 +940,65 @@ async function handleInteraction(interaction) {
       console.error("Member verification failed", error?.stack || error);
       logAction("member.verification_error", { userId: interaction.user.id, guildId: interaction.guildId, error: String(error) });
       await interaction.editReply("驗證失敗：Bot 可能缺少 Manage Roles 權限，或目前無法連線到 FUMO 官方網站。");
+    }
+    return;
+  }
+  if (interaction.commandName === "語音靜音") {
+    await interaction.deferReply({ ephemeral: true });
+    try {
+      if (!interaction.guild || !interaction.guildId) {
+        await interaction.editReply("請在伺服器中使用此指令。");
+        return;
+      }
+      if (!canManageVoice(interaction)) {
+        logAction("voice.server_mute.denied", { userId: interaction.user.id, guildId: interaction.guildId });
+        await interaction.editReply("需要 Mute Members 權限才能執行這個指令。");
+        return;
+      }
+      const botMember = interaction.guild.members.me || await interaction.guild.members.fetchMe().catch(() => null);
+      if (!botMember?.permissions.has(PermissionFlagsBits.MuteMembers)) {
+        await interaction.editReply("Bot 缺少 Mute Members 權限，請先在伺服器角色權限中授予後再試。");
+        return;
+      }
+
+      const muted = interaction.options.getString("操作", true) === "mute";
+      const targets = getVoiceModerationTargets(interaction.guild.voiceStates, muted);
+      if (!targets.length) {
+        await interaction.editReply(muted
+          ? "目前沒有需要伺服器靜音的一般成員（只檢查目前在語音頻道且尚未伺服器靜音的人）。"
+          : "目前沒有需要解除伺服器靜音的一般成員（只檢查目前在語音頻道且已伺服器靜音的人）。");
+        return;
+      }
+
+      prunePendingVoiceModerations();
+      const moderationId = randomUUID();
+      pendingVoiceModerations.set(moderationId, {
+        userId: interaction.user.id,
+        guildId: interaction.guildId,
+        muted,
+        memberIds: new Set(targets.map(member => member.id)),
+        expiresAt: Date.now() + 2 * 60 * 1000,
+      });
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`voice_moderation:confirm:${moderationId}`)
+          .setLabel(muted ? "確認伺服器靜音" : "確認解除伺服器靜音")
+          .setStyle(muted ? ButtonStyle.Danger : ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId(`voice_moderation:cancel:${moderationId}`)
+          .setLabel("取消")
+          .setStyle(ButtonStyle.Secondary),
+      );
+      const actionName = muted ? "伺服器靜音" : "解除伺服器靜音";
+      logAction("voice.server_mute.awaiting_confirmation", { userId: interaction.user.id, guildId: interaction.guildId, muted, targetCount: targets.length });
+      await interaction.editReply({
+        content: `即將對目前在語音中的 ${targets.length} 位一般成員執行「${actionName}」。這是伺服器端靜音，Bot 不會加入語音頻道；只有按下確認時仍在語音且尚未達到目標狀態的預覽成員會被處理。請於 2 分鐘內確認。`,
+        components: [row],
+      });
+    } catch (error) {
+      console.error("Voice moderation preview failed", error?.stack || error);
+      logAction("voice.server_mute.preview_failed", { userId: interaction.user.id, guildId: interaction.guildId, error: String(error) });
+      await interaction.editReply("無法建立語音靜音預覽，請確認 Bot 已啟用 GuildVoiceStates，並擁有 Mute Members 權限。");
     }
     return;
   }
