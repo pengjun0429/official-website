@@ -264,7 +264,7 @@ export default function Attendance() {
                       )}
                     </div>
                   ) : (
-                    <p className="rounded-md bg-muted p-3 text-sm text-muted-foreground">{isEnglish ? "This account is not associated with a member or observer state." : "此帳戶未關聯至成員國或觀察國，無法簽到。"}</p>
+                    <p className="rounded-md bg-muted p-3 text-sm text-muted-foreground">{isEnglish ? <>This account is linked to “{user.countryName}”, which is not listed as a member or observer state.</> : <>此帳戶目前關聯的國家為「{user.countryName}」，未能對應至成員國或觀察國名錄，因此無法簽到。</>}</p>
                   )
                 ) : (
                   <div className="flex min-w-0 items-start gap-3 rounded-md border border-amber-200 bg-amber-50 p-3 sm:p-4">

@@ -10,6 +10,7 @@ import { botAnnouncementSchema } from "./botAnnouncementSchema";
 import { botPresenceSchema, parseStoredBotPresence, selectBotPresenceActivity, serializeBotPresence } from "./botPresence";
 import { findRegistrationByEmail, findRegistrationById } from "./registrationRoster";
 import { maintenanceEndAt, maintenanceStatus, maintenanceUpdateSchema, type MaintenanceSettingsRow } from "./maintenanceSettings";
+import { findAttendanceState, normalizeCountryName } from "./attendanceCountry";
 interface Env {
   DB: D1Database;
   CORS_ORIGIN?: string;
@@ -874,8 +875,11 @@ app.get("/api/attendance/sessions/:id", async c => {
   const rows = await c.env.DB.prepare("SELECT country_name, country_status, attended_at FROM attendance_records WHERE session_id = ? ORDER BY country_status ASC, country_name COLLATE NOCASE ASC")
     .bind(id).all<{ country_name: string; country_status: "member" | "observer"; attended_at: string }>();
   const records = (rows.results ?? []).map(row => ({ countryName: row.country_name, status: row.country_status, attendedAt: row.attended_at }));
-  const countryStatus = actor ? (await members()).allStates.find(state => state.fullName === actor.country_name)?.status ?? null : null;
-  const myAttendance = actor ? records.find(record => record.countryName === actor.country_name) ?? null : null;
+  const attendanceState = actor ? findAttendanceState((await members()).allStates, actor.country_name) : null;
+  const countryStatus = attendanceState?.status ?? null;
+  const myAttendance = actor
+    ? records.find(record => normalizeCountryName(record.countryName) === normalizeCountryName(actor.country_name)) ?? null
+    : null;
   return c.json({
     id: session.id, title: session.title, eventDate: session.event_date, isOpen: Boolean(session.is_open), isDraft: Boolean(session.is_draft), createdAt: session.created_at,
     total: records.length, memberCount: records.filter(record => record.status === "member").length,
@@ -907,7 +911,7 @@ app.post("/api/attendance/sessions/:id/check-in", async c => {
   if (!session.is_open) return c.json({ error: "此出席場次已關閉簽到。" }, 403);
   const actor = await currentAccount(c);
   if (!actor) return c.json({ error: "請先登入才能簽到。" }, 401);
-  const state = (await members()).allStates.find(item => item.fullName === actor.country_name);
+  const state = findAttendanceState((await members()).allStates, actor.country_name);
   if (!state) return c.json({ error: "只有成員國或觀察國帳戶可以簽到。" }, 403);
   const inserted = await c.env.DB.prepare("INSERT OR IGNORE INTO attendance_records (session_id, country_name, country_status, voter_id) VALUES (?, ?, ?, ?)")
     .bind(id, state.fullName, state.status, actor.voter_id).run();
