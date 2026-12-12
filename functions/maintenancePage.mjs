@@ -15,6 +15,20 @@ export function isMaintenanceActive(status, now = Date.now()) {
   return Number.isFinite(endsAt) && endsAt > now;
 }
 
+function parseMaintenanceTimestamp(value) {
+  if (typeof value !== "string") return Number.NaN;
+  const sqliteUtcTimestamp = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+  const normalized = sqliteUtcTimestamp.test(value) ? `${value.replace(" ", "T")}Z` : value;
+  return Date.parse(normalized);
+}
+
+export function maintenanceProgress(startsAt, endsAt, now = Date.now()) {
+  const start = parseMaintenanceTimestamp(startsAt);
+  const end = parseMaintenanceTimestamp(endsAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
+  return Math.min(100, Math.max(0, Math.floor(((now - start) / (end - start)) * 100)));
+}
+
 export function formatMaintenanceEnd(endsAt) {
   return new Intl.DateTimeFormat("zh-TW", {
     timeZone: "Asia/Taipei",
@@ -37,8 +51,9 @@ function escapeHtml(value) {
   })[character]);
 }
 
-export function maintenancePageHtml(endsAt, reasonCode = null, customReason = null) {
+export function maintenancePageHtml(endsAt, reasonCode = null, customReason = null, startsAt = null, now = Date.now()) {
   const expectedEnd = formatMaintenanceEnd(endsAt);
+  const progress = maintenanceProgress(startsAt, endsAt, now);
   const reason = reasonCode === "custom" && typeof customReason === "string" && customReason.trim()
     ? escapeHtml(customReason.trim())
     : REASON_LABELS[reasonCode] ?? "網站維護 / Website maintenance";
@@ -66,8 +81,8 @@ export function maintenancePageHtml(endsAt, reasonCode = null, customReason = nu
     .value { margin: 0; color: var(--ink); font-size: 15px; line-height: 1.6; }
     .progress-heading { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
     .progress-value { color: var(--blue); font-variant-numeric: tabular-nums; font-weight: 600; }
-    .progress-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; margin-top: 11px; }
-    .progress-cell { height: 8px; background: var(--blue); }
+    .progress-track { height: 8px; margin-top: 11px; overflow: hidden; background: #e5e5e7; }
+    .progress-fill { display: block; height: 100%; background: var(--blue); transition: width .3s ease; }
     .english { margin: 18px 0 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
     @media (max-width: 480px) {
       body { padding: 18px; }
@@ -96,19 +111,38 @@ export function maintenancePageHtml(endsAt, reasonCode = null, customReason = nu
       <div class="detail">
         <div class="progress-heading">
           <span class="label">修改進度 <span lang="en">/ PROGRESS</span></span>
-          <span class="progress-value">100%</span>
+          <span class="progress-value">${progress}%</span>
         </div>
-        <div class="progress-grid" role="progressbar" aria-label="修改進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
-          <span class="progress-cell" aria-hidden="true"></span><span class="progress-cell" aria-hidden="true"></span>
-          <span class="progress-cell" aria-hidden="true"></span><span class="progress-cell" aria-hidden="true"></span>
-          <span class="progress-cell" aria-hidden="true"></span><span class="progress-cell" aria-hidden="true"></span>
-          <span class="progress-cell" aria-hidden="true"></span><span class="progress-cell" aria-hidden="true"></span>
-          <span class="progress-cell" aria-hidden="true"></span><span class="progress-cell" aria-hidden="true"></span>
+        <div class="progress-track" role="progressbar" aria-label="修改進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" data-started-at="${escapeHtml(startsAt ?? "")}" data-ends-at="${escapeHtml(endsAt)}">
+          <span class="progress-fill" aria-hidden="true" style="width: ${progress}%"></span>
         </div>
       </div>
     </section>
     <p class="english">The official website is being updated. Please check back later.</p>
   </main>
+  <script>
+    (() => {
+      const bar = document.querySelector(".progress-track");
+      const label = document.querySelector(".progress-value");
+      const fill = document.querySelector(".progress-fill");
+      const parseTimestamp = value => {
+        const sqliteUtcTimestamp = /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?$/;
+        return Date.parse(sqliteUtcTimestamp.test(value) ? value.replace(" ", "T") + "Z" : value);
+      };
+      const start = parseTimestamp(bar.dataset.startedAt);
+      const end = parseTimestamp(bar.dataset.endsAt);
+      const updateProgress = () => {
+        const progress = Number.isFinite(start) && Number.isFinite(end) && end > start
+          ? Math.min(100, Math.max(0, Math.floor(((Date.now() - start) / (end - start)) * 100)))
+          : 0;
+        label.textContent = progress + "%";
+        bar.setAttribute("aria-valuenow", String(progress));
+        fill.style.width = progress + "%";
+      };
+      updateProgress();
+      window.setInterval(updateProgress, 1000);
+    })();
+  </script>
 </body>
 </html>`;
 }

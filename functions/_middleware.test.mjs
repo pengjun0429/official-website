@@ -12,7 +12,7 @@ async function freshMiddleware() {
 }
 
 function enabledResponse() {
-  return new Response(JSON.stringify({ enabled: true, endsAt: "2099-12-31T12:00:00.000Z" }), {
+  return new Response(JSON.stringify({ enabled: true, endsAt: "2099-12-31T12:00:00.000Z", updatedAt: "2099-12-31T11:00:00.000Z" }), {
     status: 200,
     headers: { "content-type": "application/json" },
   });
@@ -29,7 +29,9 @@ test("enabled maintenance returns a 503 maintenance page for the public site", a
       next: async () => { nextCalls += 1; return new Response("site"); },
     });
     assert.equal(response.status, 503);
-    assert.match(await response.text(), /網站維護中/);
+    const html = await response.text();
+    assert.match(html, /網站維護中/);
+    assert.match(html, /data-started-at="2099-12-31T11:00:00.000Z"/);
     assert.equal(response.headers.get("cache-control"), "no-store, max-age=0");
     assert.equal(nextCalls, 0);
   } finally {
