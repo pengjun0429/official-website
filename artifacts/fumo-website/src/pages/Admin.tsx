@@ -12,6 +12,7 @@ import { Shield, Users, AlertTriangle, CheckCircle2, KeyRound, LogIn, Crown, Use
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import AdminWebhooks from "@/components/AdminWebhooks";
+import MaintenanceControl from "@/components/MaintenanceControl";
 import './css/styles.css'
 
 interface Account {
@@ -231,6 +232,8 @@ export default function Admin() {
           </div>
           <Link href="/bot-admin"><Button variant="outline">Discord Bot 後台</Button></Link>
         </div>
+
+        <MaintenanceControl isEnglish={isEnglish} />
 
         {/* Permissions info */}
         <Card className="mb-8 Div-base">

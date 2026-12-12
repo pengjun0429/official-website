@@ -1,74 +1,37 @@
-const MAINTENANCE_HOST = "www.micronationfumo.org";
+import {
+  MAINTENANCE_HOST,
+  MAINTENANCE_STATUS_URL,
+  isMaintenanceActive,
+  maintenancePageHtml,
+} from "./maintenancePage.mjs";
 
-const MAINTENANCE_HTML = `<!doctype html>
-<html lang="zh-Hant">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#00334D">
-  <title>網站維護中｜聯合微國家組織 FUMO</title>
-  <style>
-    :root { color-scheme: light; --blue: #00334D; --ink: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; }
-    * { box-sizing: border-box; }
-    body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 28px; background: #fff; color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; -webkit-font-smoothing: antialiased; }
-    main { width: min(100%, 680px); padding: clamp(28px, 7vw, 68px); border: 1px solid var(--line); }
-    .brand { margin: 0 0 34px; color: var(--blue); font-size: 14px; font-weight: 700; letter-spacing: .03em; }
-    .eyebrow { margin: 0 0 14px; color: var(--muted); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
-    h1 { margin: 0; font-size: clamp(32px, 6vw, 52px); font-weight: 600; letter-spacing: -.055em; line-height: 1.15; }
-    .message { margin: 20px 0 0; color: #515154; font-size: 16px; line-height: 1.8; }
-    .rule { width: 32px; height: 2px; margin-top: 28px; background: var(--blue); }
-    .details { display: grid; grid-template-columns: 1fr; margin-top: 28px; border-top: 1px solid var(--line); }
-    .detail { display: grid; grid-template-columns: minmax(108px, .42fr) 1fr; gap: 18px; align-items: baseline; padding: 16px 0; border-bottom: 1px solid var(--line); }
-    .label { color: var(--muted); font-size: 12px; letter-spacing: .04em; }
-    .value { margin: 0; color: var(--ink); font-size: 15px; line-height: 1.6; }
-    .progress-heading { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
-    .progress-value { color: var(--blue); font-variant-numeric: tabular-nums; font-weight: 600; }
-    .progress-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; margin-top: 11px; }
-    .progress-cell { height: 8px; background: var(--blue); }
-    .english { margin: 18px 0 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
-    @media (max-width: 480px) {
-      body { padding: 18px; }
-      main { padding: 28px 22px; }
-      .brand { margin-bottom: 28px; }
-      .detail { grid-template-columns: 1fr; gap: 5px; }
-    }
-  </style>
-</head>
-<body>
-  <main>
-    <p class="brand">FUMO · 聯合微國家組織</p>
-    <p class="eyebrow">Federation of United Micronations Organisation</p>
-    <h1>網站維護中</h1>
-    <p class="message">我們正在更新官方網站，請稍後再訪。</p>
-    <div class="rule" aria-hidden="true"></div>
-    <section class="details" aria-label="維護資訊">
-      <div class="detail">
-        <div class="label">維護原因 <span lang="en">/ REASON</span></div>
-        <p class="value">開發者等等開</p>
-      </div>
-      <div class="detail">
-        <div class="progress-heading">
-          <span class="label">修改進度 <span lang="en">/ PROGRESS</span></span>
-          <span class="progress-value">100%</span>
-        </div>
-        <div class="progress-grid" role="progressbar" aria-label="修改進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
-          <span class="progress-cell" aria-hidden="true"></span><span class="progress-cell" aria-hidden="true"></span>
-          <span class="progress-cell" aria-hidden="true"></span><span class="progress-cell" aria-hidden="true"></span>
-          <span class="progress-cell" aria-hidden="true"></span><span class="progress-cell" aria-hidden="true"></span>
-          <span class="progress-cell" aria-hidden="true"></span><span class="progress-cell" aria-hidden="true"></span>
-          <span class="progress-cell" aria-hidden="true"></span><span class="progress-cell" aria-hidden="true"></span>
-        </div>
-      </div>
-    </section>
-    <p class="english">The official website is being updated. Please check back later.</p>
-  </main>
-</body>
-</html>`;
+const STATUS_CACHE_MS = 5_000;
+let cachedStatus = null;
+let cachedAt = 0;
+let hasCachedStatus = false;
+
+async function readMaintenanceStatus() {
+  const now = Date.now();
+  if (hasCachedStatus && now - cachedAt < STATUS_CACHE_MS) return cachedStatus;
+
+  try {
+    const response = await fetch(MAINTENANCE_STATUS_URL, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(1_500),
+    });
+    if (!response.ok) throw new Error(`Maintenance status API returned ${response.status}`);
+    cachedStatus = await response.json();
+  } catch {
+    // Keep the public website available if the status service is temporarily unreachable.
+    cachedStatus = null;
+  }
+
+  cachedAt = now;
+  hasCachedStatus = true;
+  return cachedStatus;
+}
 
 export async function onRequest({ request, next }) {
-  return next();
-
   const url = new URL(request.url);
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
   const isApiRequest = url.pathname === "/api" || url.pathname.startsWith("/api/");
@@ -78,7 +41,10 @@ export async function onRequest({ request, next }) {
     return next();
   }
 
-  return new Response(request.method === "HEAD" ? null : MAINTENANCE_HTML, {
+  const status = await readMaintenanceStatus();
+  if (!isMaintenanceActive(status)) return next();
+
+  return new Response(request.method === "HEAD" ? null : maintenancePageHtml(status.endsAt), {
     status: 503,
     headers: {
       "content-type": "text/html; charset=utf-8",

@@ -37,7 +37,7 @@ pnpm exec wrangler d1 migrations apply fumo-production --local
 pnpm exec wrangler d1 migrations apply fumo-production --remote
 ```
 
-包含管理操作紀錄功能的 Worker 版本，必須先成功套用 `0004_admin_audit_logs.sql` 再部署 Worker。新增自訂投票 ID 與例行大會分區時，先套用 `0005_vote_ids_and_regular_meetings.sql`；新增草稿與預約開始功能時，先套用 `0006_vote_drafts_and_scheduling.sql`；新增 Google 帳戶連結時，先套用 `0007_google_oauth_account_links.sql`；新增 Discord 帳戶連結時，先套用 `0014_discord_oauth_account_links.sql`；使用 Bot 直接發送投票開始通知時，先套用 `0016_vote_bot_announcements.sql`。這些 migration 只新增資料表與索引，不修改既有帳戶、投票或選票內容。部署前可先執行 `pnpm exec wrangler d1 migrations list fumo-production --remote` 檢查套用狀態。
+包含管理操作紀錄功能的 Worker 版本，必須先成功套用 `0004_admin_audit_logs.sql` 再部署 Worker。新增自訂投票 ID 與例行大會分區時，先套用 `0005_vote_ids_and_regular_meetings.sql`；新增草稿與預約開始功能時，先套用 `0006_vote_drafts_and_scheduling.sql`；新增 Google 帳戶連結時，先套用 `0007_google_oauth_account_links.sql`；新增 Discord 帳戶連結時，先套用 `0014_discord_oauth_account_links.sql`；使用 Bot 直接發送投票開始通知時，先套用 `0016_vote_bot_announcements.sql`；新增網站維護控制時，先套用 `0018_site_maintenance.sql`。這些 migration 只新增資料表與索引，不修改既有帳戶、投票或選票內容。部署前可先執行 `pnpm exec wrangler d1 migrations list fumo-production --remote` 檢查套用狀態。
 
 管理員建立投票時可選擇立即公開、儲存為僅管理員可見的草稿，或設定未來開始時間。預約投票會公開顯示為「即將開始」，到開始時間後由 API 自動允許投票；投票時間由 API 即時判斷，不依賴排程服務。草稿可由管理員在投票詳情頁手動發布，發布操作會寫入管理操作紀錄。
 
@@ -107,5 +107,7 @@ Bot 也提供 `/fumo/webhook` 網站事件入口，可供一般 webhook relay �
 為避免舊 `vote.started` Webhook 與新 Bot 公告重複，先套用 `0016_vote_bot_announcements.sql`，在 Cloudflare Worker 與 Wispbyte Bot 設定相同的 `FUMO_BOT_API_SECRET`，再部署 API Worker，最後更新並重啟 Bot。Bot 每 30 秒透過受保護 API poll D1 outbox，使用 Discord Bot token 直接在公告頻道發送「第 N 次投票會議通知」；D1 lease、回執和訊息標記可在重啟後恢復。候選查詢會排除舊 `notify_started_at` 已有值的投票，避免升級後重發舊版已發出的開始公告；新通知則由 outbox 去重。新 Worker 不再發送/提供 `vote.started` Webhook，其餘獨立事件維持原路徑。此通知需要公告頻道的 View Channel、Send Messages、Embed Links 與 Read Message History 權限。
 
 網站 `/bot-admin` 後台會透過 Worker 讀取 Bot 頻道並發布公告；部署 Worker 前請在 `wrangler.toml` 的 `[vars]` 加入 `BOT_API_URL = "https://<Wispbyte 公開網址>"`。只有已登入的 FUMO 管理員可以呼叫 `/api/admin/bot/*`，後台支援 Embed 與純文字公告，且純文字選項會等 API Worker 和 Bot runtime 都回報支援後才可送出。網站 Pages、API Worker 與 Wispbyte Bot 是分開的部署目標；推送 `main` 不會由 repository 內的 GitHub Actions 自動部署 Bot。若 Wispbyte 未設定自動追蹤此 repository/branch，更新 `bot/` 後仍須另行更新並重啟 Wispbyte runtime。
+
+網站維護模式可在 `/admin` 由一階以上管理員控制；可設定 1–720 小時，期滿後 Pages middleware 會自動恢復網站，也可隨時手動關閉。維護狀態保存在 D1，Pages middleware 透過 `https://fumo-api.micronationfumo.workers.dev/api/maintenance/status` 讀取；部署前先套用 `0018_site_maintenance.sql`，再部署 API Worker 與 Pages。
 
 第一次啟動前，請在 Discord Developer Portal 啟用 Server Members Intent；`/身分組檢查` 會用它讀取 Server 成員。Bot 至少需要公告頻道的 View Channel、Send Messages、Embed Links 與 Read Message History 權限。現階段身分組功能只做比對，不會自動修改成員角色。
