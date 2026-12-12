@@ -67,6 +67,8 @@ const MAINTENANCE_HTML = `<!doctype html>
 </html>`;
 
 export async function onRequest({ request, next }) {
+  return next();
+
   const url = new URL(request.url);
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
   const isApiRequest = url.pathname === "/api" || url.pathname.startsWith("/api/");
