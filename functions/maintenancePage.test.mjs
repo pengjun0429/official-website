@@ -19,3 +19,11 @@ test("maintenance page displays the configured end time in Taipei time", () => {
   assert.ok(maintenancePageHtml(endAt).includes(`${formatted}（台灣時間 UTC+8）`));
   assert.ok(maintenancePageHtml(endAt).includes("預計恢復時間"));
 });
+
+test("maintenance page displays the selected standard or custom reason", () => {
+  const endAt = "2026-12-12T12:00:00.000Z";
+  assert.match(maintenancePageHtml(endAt, "system_update"), /系統更新 \/ System update/);
+  assert.match(maintenancePageHtml(endAt, "custom", "資料整理中").toString(), /資料整理中/);
+  assert.match(maintenancePageHtml(endAt, "custom", "<script>alert(1)<\/script>"), /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(maintenancePageHtml(endAt, "custom", "<script>alert(1)<\/script>"), /<script>alert/);
+});

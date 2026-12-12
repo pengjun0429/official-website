@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Clock3, Power } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -10,7 +10,32 @@ import { useAuth } from "@/contexts/AuthContext";
 interface MaintenanceStatus {
   enabled: boolean;
   endsAt: string | null;
+  reasonCode: string | null;
+  customReason: string | null;
   updatedAt: string | null;
+}
+
+type MaintenanceReasonCode =
+  | "routine_maintenance"
+  | "system_update"
+  | "security_update"
+  | "service_adjustment"
+  | "troubleshooting"
+  | "custom";
+
+const maintenanceReasons: { code: MaintenanceReasonCode; zh: string; en: string }[] = [
+  { code: "routine_maintenance", zh: "例行維護", en: "Routine maintenance" },
+  { code: "system_update", zh: "系統更新", en: "System update" },
+  { code: "security_update", zh: "安全性更新", en: "Security update" },
+  { code: "service_adjustment", zh: "服務調整", en: "Service improvement" },
+  { code: "troubleshooting", zh: "故障排除", en: "Troubleshooting" },
+  { code: "custom", zh: "自訂原因", en: "Custom reason" },
+];
+
+function formatReason(status: MaintenanceStatus, isEnglish: boolean) {
+  if (status.reasonCode === "custom" && status.customReason) return status.customReason;
+  const reason = maintenanceReasons.find(({ code }) => code === status.reasonCode);
+  return reason ? (isEnglish ? reason.en : reason.zh) : (isEnglish ? "Website maintenance" : "網站維護");
 }
 
 async function fetchMaintenanceStatus(): Promise<MaintenanceStatus> {
@@ -20,7 +45,12 @@ async function fetchMaintenanceStatus(): Promise<MaintenanceStatus> {
   return data;
 }
 
-async function updateMaintenance(payload: { enabled: boolean; durationHours?: number }): Promise<MaintenanceStatus> {
+async function updateMaintenance(payload: {
+  enabled: boolean;
+  durationMinutes?: number;
+  reasonCode?: MaintenanceReasonCode;
+  customReason?: string;
+}): Promise<MaintenanceStatus> {
   const response = await apiFetch("/api/admin/maintenance", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -42,8 +72,12 @@ function formatEndTime(value: string, isEnglish: boolean) {
 export default function MaintenanceControl({ isEnglish }: { isEnglish: boolean }) {
   const { isAdmin } = useAuth();
   const queryClient = useQueryClient();
-  const [durationHours, setDurationHours] = useState("2");
+  const [duration, setDuration] = useState("2");
+  const [durationUnit, setDurationUnit] = useState<"minutes" | "hours">("hours");
+  const [reasonCode, setReasonCode] = useState<MaintenanceReasonCode>("routine_maintenance");
+  const [customReason, setCustomReason] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const didInitializeReason = useRef(false);
   const statusQuery = useQuery({
     queryKey: ["maintenance-status"],
     queryFn: fetchMaintenanceStatus,
@@ -62,10 +96,21 @@ export default function MaintenanceControl({ isEnglish }: { isEnglish: boolean }
     onError: () => setFeedback(null),
   });
 
+  useEffect(() => {
+    if (!statusQuery.data || didInitializeReason.current) return;
+    didInitializeReason.current = true;
+    if (!statusQuery.data.enabled) return;
+    const currentReason = maintenanceReasons.find(({ code }) => code === statusQuery.data?.reasonCode);
+    if (currentReason) setReasonCode(currentReason.code);
+    if (statusQuery.data.customReason) setCustomReason(statusQuery.data.customReason);
+  }, [statusQuery.data]);
+
   if (!isAdmin) return null;
 
-  const hours = Number(durationHours);
-  const durationIsValid = Number.isInteger(hours) && hours >= 1 && hours <= 720;
+  const durationNumber = Number(duration);
+  const minutes = durationNumber * (durationUnit === "hours" ? 60 : 1);
+  const durationIsValid = Number.isInteger(durationNumber) && minutes >= 1 && minutes <= 43_200;
+  const customReasonIsValid = reasonCode !== "custom" || customReason.trim().length > 0;
   const status = statusQuery.data;
   const error = mutation.error instanceof Error
     ? mutation.error.message
@@ -91,6 +136,11 @@ export default function MaintenanceControl({ isEnglish }: { isEnglish: boolean }
                 ? (isEnglish ? "Maintenance page is on" : "維護頁目前開啟")
                 : (isEnglish ? "Website is online" : "網站目前正常開放")}
           </span>
+          {status?.enabled && status.reasonCode && (
+            <span className="text-sm text-muted-foreground">
+              {isEnglish ? "Reason:" : "維護原因："} {formatReason(status, isEnglish)}
+            </span>
+          )}
           {status?.enabled && status.endsAt && (
             <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
               <Clock3 className="h-4 w-4" />
@@ -101,59 +151,109 @@ export default function MaintenanceControl({ isEnglish }: { isEnglish: boolean }
 
         <p className="text-sm text-muted-foreground">
           {isEnglish
-            ? "Choose a duration to turn the maintenance page on now. It will switch off automatically when the time is up; you can also turn it off at any time."
-            : "設定時數後會立即開啟維護頁，到期自動恢復網站；也可以隨時手動關閉。"}
+            ? "Choose a reason and duration to turn the maintenance page on now. It will switch off automatically when the time is up; you can also turn it off at any time."
+            : "選擇維護原因與時間後會立即開啟維護頁，到期自動恢復網站；也可以隨時手動關閉。"}
         </p>
 
-        <div className="grid gap-3 md:grid-cols-[minmax(0,20rem)_1fr] md:items-start">
-          <div className="w-full max-w-xs">
-            <label className="Label" htmlFor="maintenance-duration-hours">
-              {isEnglish ? "Duration (hours)" : "維護時間（小時）"}
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="w-full">
+            <label className="Label" htmlFor="maintenance-reason">
+              {isEnglish ? "Reason" : "維護原因"}
             </label>
-            <Input
-              id="maintenance-duration-hours"
-              type="number"
-              min={1}
-              max={720}
-              step={1}
-              inputMode="numeric"
-              value={durationHours}
-              onChange={(event) => setDurationHours(event.target.value)}
-              aria-describedby="maintenance-duration-hint"
-            />
+            <select
+              id="maintenance-reason"
+              className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              value={reasonCode}
+              onChange={(event) => setReasonCode(event.target.value as MaintenanceReasonCode)}
+            >
+              {maintenanceReasons.map((reason) => (
+                <option key={reason.code} value={reason.code}>{isEnglish ? reason.en : reason.zh}</option>
+              ))}
+            </select>
+          </div>
+          <div className="w-full">
+            <label className="Label" htmlFor="maintenance-duration">
+              {isEnglish ? "Duration" : "維護時間"}
+            </label>
+            <div className="flex items-center gap-2">
+              <Input
+                id="maintenance-duration"
+                type="number"
+                min={1}
+                max={durationUnit === "hours" ? 720 : 43_200}
+                step={1}
+                inputMode="numeric"
+                value={duration}
+                onChange={(event) => setDuration(event.target.value)}
+                aria-describedby="maintenance-duration-hint"
+              />
+              <select
+                className="flex h-9 rounded-md border border-input bg-background px-3 py-1 text-sm"
+                aria-label={isEnglish ? "Duration unit" : "維護時間單位"}
+                value={durationUnit}
+                onChange={(event) => setDurationUnit(event.target.value as "minutes" | "hours")}
+              >
+                <option value="minutes">{isEnglish ? "Minutes" : "分鐘"}</option>
+                <option value="hours">{isEnglish ? "Hours" : "小時"}</option>
+              </select>
+            </div>
             <p id="maintenance-duration-hint" className="mt-1 text-xs text-muted-foreground">
-              {isEnglish ? "Enter 1–720 hours (up to 30 days)." : "可設定 1–720 小時（最多 30 天）。"}
+              {isEnglish ? "Set 1 minute to 30 days (720 hours)." : "可設定 1 分鐘至 30 天（720 小時）。"}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2 md:pt-6">
+          {reasonCode === "custom" && (
+            <div className="w-full md:col-span-2">
+              <label className="Label" htmlFor="maintenance-custom-reason">
+                {isEnglish ? "Custom reason" : "自訂維護原因"}
+              </label>
+              <Input
+                id="maintenance-custom-reason"
+                type="text"
+                maxLength={120}
+                value={customReason}
+                onChange={(event) => setCustomReason(event.target.value)}
+                placeholder={isEnglish ? "Enter the reason shown to visitors" : "輸入會顯示給訪客的原因"}
+                aria-describedby="maintenance-custom-reason-hint"
+              />
+              <p id="maintenance-custom-reason-hint" className="mt-1 text-xs text-muted-foreground">
+                {isEnglish ? "Up to 120 characters." : "最多 120 個字元。"}
+              </p>
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            onClick={() => {
+              setFeedback(null);
+              mutation.mutate({
+                enabled: true,
+                durationMinutes: minutes,
+                reasonCode,
+                ...(reasonCode === "custom" ? { customReason: customReason.trim() } : {}),
+              });
+            }}
+            disabled={!status || !durationIsValid || !customReasonIsValid || mutation.isPending || statusQuery.isLoading}
+          >
+            {mutation.isPending
+              ? (isEnglish ? "Saving…" : "正在儲存…")
+              : status?.enabled
+                ? (isEnglish ? "Update end time" : "更新維護期限")
+                : (isEnglish ? "Turn maintenance on" : "立即開啟維護頁")}
+          </Button>
+          {status?.enabled && (
             <Button
               type="button"
+              variant="outline"
               onClick={() => {
                 setFeedback(null);
-                mutation.mutate({ enabled: true, durationHours: hours });
+                mutation.mutate({ enabled: false });
               }}
-              disabled={!status || !durationIsValid || mutation.isPending || statusQuery.isLoading}
+              disabled={mutation.isPending}
             >
-              {mutation.isPending
-                ? (isEnglish ? "Saving…" : "正在儲存…")
-                : status?.enabled
-                  ? (isEnglish ? "Update end time" : "更新維護期限")
-                  : (isEnglish ? "Turn maintenance on" : "立即開啟維護頁")}
+              {isEnglish ? "Turn maintenance off" : "立即關閉維護頁"}
             </Button>
-            {status?.enabled && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setFeedback(null);
-                  mutation.mutate({ enabled: false });
-                }}
-                disabled={mutation.isPending}
-              >
-                {isEnglish ? "Turn maintenance off" : "立即關閉維護頁"}
-              </Button>
-            )}
-          </div>
+          )}
         </div>
 
         {(error || feedback) && (

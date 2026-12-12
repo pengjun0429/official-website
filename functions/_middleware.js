@@ -44,7 +44,7 @@ export async function onRequest({ request, next }) {
   const status = await readMaintenanceStatus();
   if (!isMaintenanceActive(status)) return next();
 
-  return new Response(request.method === "HEAD" ? null : maintenancePageHtml(status.endsAt), {
+  return new Response(request.method === "HEAD" ? null : maintenancePageHtml(status.endsAt, status.reasonCode, status.customReason), {
     status: 503,
     headers: {
       "content-type": "text/html; charset=utf-8",

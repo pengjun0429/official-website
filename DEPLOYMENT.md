@@ -108,6 +108,6 @@ Bot 也提供 `/fumo/webhook` 網站事件入口，可供一般 webhook relay �
 
 網站 `/bot-admin` 後台會透過 Worker 讀取 Bot 頻道並發布公告；部署 Worker 前請在 `wrangler.toml` 的 `[vars]` 加入 `BOT_API_URL = "https://<Wispbyte 公開網址>"`。只有已登入的 FUMO 管理員可以呼叫 `/api/admin/bot/*`，後台支援 Embed 與純文字公告，且純文字選項會等 API Worker 和 Bot runtime 都回報支援後才可送出。網站 Pages、API Worker 與 Wispbyte Bot 是分開的部署目標；推送 `main` 不會由 repository 內的 GitHub Actions 自動部署 Bot。若 Wispbyte 未設定自動追蹤此 repository/branch，更新 `bot/` 後仍須另行更新並重啟 Wispbyte runtime。
 
-網站維護模式可在 `/admin` 由一階以上管理員控制；可設定 1–720 小時，期滿後 Pages middleware 會自動恢復網站，也可隨時手動關閉。維護狀態保存在 D1，Pages middleware 透過 `https://fumo-api.micronationfumo.workers.dev/api/maintenance/status` 讀取；部署前先套用 `0018_site_maintenance.sql`，再部署 API Worker 與 Pages。
+網站維護模式可在 `/admin` 由一階以上管理員控制；可選擇維護原因或輸入自訂原因，時長可按分鐘設定，範圍為 1 分鐘至 30 天。期滿後 Pages middleware 會自動恢復網站，也可隨時手動關閉。維護狀態保存在 D1，Pages middleware 透過 `https://fumo-api.micronationfumo.workers.dev/api/maintenance/status` 讀取；首次部署先套用 `0018_site_maintenance.sql`，既有環境再套用 `0019_site_maintenance_reason.sql`，然後部署 API Worker 與 Pages。
 
 第一次啟動前，請在 Discord Developer Portal 啟用 Server Members Intent；`/身分組檢查` 會用它讀取 Server 成員。Bot 至少需要公告頻道的 View Channel、Send Messages、Embed Links 與 Read Message History 權限。現階段身分組功能只做比對，不會自動修改成員角色。

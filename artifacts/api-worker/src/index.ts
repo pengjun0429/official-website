@@ -1020,7 +1020,7 @@ app.post("/api/auth/logout", async c => { const token = cookieValue(c, SESSION_C
 app.post("/api/auth/change-password", async c => { const body = z.object({ oldPassword: z.string().min(1), newPassword: z.string().min(4) }).safeParse(await parseJson(c)); if (!body.success) return c.json({ error: "Invalid input" }, 400); const a = await currentAccount(c); if (!a || !(await verifyPassword(body.data.oldPassword, a.password_hash))) return c.json({ error: "Incorrect current password." }, 403); await c.env.DB.prepare("UPDATE voter_accounts SET password_hash = ?, updated_at = datetime('now') WHERE voter_id = ?").bind(await hashPassword(body.data.newPassword), a.voter_id).run(); const session = await createSession(c.env.DB, a.voter_id); return json({ success: true }, 200, { "Set-Cookie": sessionCookie(session.raw, session.maxAge) }); });
 
 async function readMaintenanceStatus(db: D1Database) {
-  const row = await db.prepare("SELECT is_enabled, ends_at, updated_at FROM site_maintenance_settings WHERE id = 1")
+  const row = await db.prepare("SELECT is_enabled, ends_at, reason_code, custom_reason, updated_at FROM site_maintenance_settings WHERE id = 1")
     .first<MaintenanceSettingsRow>();
   return maintenanceStatus(row ?? null);
 }
@@ -1029,15 +1029,23 @@ app.post("/api/admin/maintenance", async c => {
   const actor = await currentAccount(c);
   if (!actor || actor.admin_level < ADMIN_TIER1) return c.json({ error: "管理員權限不足。" }, 403);
   const body = maintenanceUpdateSchema.safeParse(await parseJson(c));
-  if (!body.success) return c.json({ error: "維護模式設定格式不正確；維護時間需為 1 至 720 小時的整數。", details: body.error.issues }, 400);
+  if (!body.success) return c.json({ error: "維護模式設定格式不正確；維護時間需為 1 至 43,200 分鐘，並選擇原因。", details: body.error.issues }, 400);
   const enabled = body.data.enabled;
-  const endsAt = enabled ? maintenanceEndAt(Date.now(), body.data.durationHours ?? 0) : null;
+  const durationMinutes = body.data.durationMinutes ?? (body.data.durationHours ?? 0) * 60;
+  const endsAt = enabled ? maintenanceEndAt(Date.now(), durationMinutes) : null;
+  const reasonCode = enabled ? body.data.reasonCode ?? "routine_maintenance" : null;
+  const customReason = reasonCode === "custom" ? body.data.customReason ?? null : null;
   const details: Record<string, string | number | boolean> = enabled
-    ? { durationHours: body.data.durationHours ?? 0, endsAt: endsAt ?? "" }
+    ? {
+        durationMinutes,
+        reasonCode: reasonCode ?? "",
+        ...(customReason ? { customReason } : {}),
+        endsAt: endsAt ?? "",
+      }
     : {};
   await c.env.DB.batch([
-    c.env.DB.prepare("INSERT INTO site_maintenance_settings (id, is_enabled, ends_at, updated_by, updated_by_name, updated_at) VALUES (1, ?, ?, ?, ?, datetime('now')) ON CONFLICT(id) DO UPDATE SET is_enabled = excluded.is_enabled, ends_at = excluded.ends_at, updated_by = excluded.updated_by, updated_by_name = excluded.updated_by_name, updated_at = datetime('now')")
-      .bind(Number(enabled), endsAt, actor.voter_id, actor.voter_name),
+    c.env.DB.prepare("INSERT INTO site_maintenance_settings (id, is_enabled, ends_at, reason_code, custom_reason, updated_by, updated_by_name, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(id) DO UPDATE SET is_enabled = excluded.is_enabled, ends_at = excluded.ends_at, reason_code = excluded.reason_code, custom_reason = excluded.custom_reason, updated_by = excluded.updated_by, updated_by_name = excluded.updated_by_name, updated_at = datetime('now')")
+      .bind(Number(enabled), endsAt, reasonCode, customReason, actor.voter_id, actor.voter_name),
     auditStatement(c.env.DB, actor, enabled ? "site.maintenance_enabled" : "site.maintenance_disabled", "site_maintenance_settings", "default", details),
   ]);
   return c.json(await readMaintenanceStatus(c.env.DB), 200, { "Cache-Control": "no-store" });

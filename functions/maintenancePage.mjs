@@ -1,6 +1,14 @@
 export const MAINTENANCE_HOST = "www.micronationfumo.org";
 export const MAINTENANCE_STATUS_URL = "https://fumo-api.micronationfumo.workers.dev/api/maintenance/status";
 
+const REASON_LABELS = {
+  routine_maintenance: "例行維護 / Routine maintenance",
+  system_update: "系統更新 / System update",
+  security_update: "安全性更新 / Security update",
+  service_adjustment: "服務調整 / Service improvement",
+  troubleshooting: "故障排除 / Troubleshooting",
+};
+
 export function isMaintenanceActive(status, now = Date.now()) {
   if (status?.enabled !== true || typeof status.endsAt !== "string") return false;
   const endsAt = Date.parse(status.endsAt);
@@ -19,8 +27,21 @@ export function formatMaintenanceEnd(endsAt) {
   }).format(new Date(endsAt));
 }
 
-export function maintenancePageHtml(endsAt) {
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character]);
+}
+
+export function maintenancePageHtml(endsAt, reasonCode = null, customReason = null) {
   const expectedEnd = formatMaintenanceEnd(endsAt);
+  const reason = reasonCode === "custom" && typeof customReason === "string" && customReason.trim()
+    ? escapeHtml(customReason.trim())
+    : REASON_LABELS[reasonCode] ?? "網站維護 / Website maintenance";
   return `<!doctype html>
 <html lang="zh-Hant">
 <head>
@@ -66,7 +87,7 @@ export function maintenancePageHtml(endsAt) {
     <section class="details" aria-label="維護資訊">
       <div class="detail">
         <div class="label">維護原因 <span lang="en">/ REASON</span></div>
-        <p class="value">開發者等等開</p>
+        <p class="value">${reason}</p>
       </div>
       <div class="detail">
         <div class="label">預計恢復時間 <span lang="en">/ EXPECTED RETURN</span></div>
