@@ -105,7 +105,7 @@ export default function MaintenanceControl({ isEnglish }: { isEnglish: boolean }
             : "設定時數後會立即開啟維護頁，到期自動恢復網站；也可以隨時手動關閉。"}
         </p>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <div className="grid gap-3 md:grid-cols-[minmax(0,20rem)_1fr] md:items-start">
           <div className="w-full max-w-xs">
             <label className="Label" htmlFor="maintenance-duration-hours">
               {isEnglish ? "Duration (hours)" : "維護時間（小時）"}
@@ -125,7 +125,7 @@ export default function MaintenanceControl({ isEnglish }: { isEnglish: boolean }
               {isEnglish ? "Enter 1–720 hours (up to 30 days)." : "可設定 1–720 小時（最多 30 天）。"}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 md:pt-6">
             <Button
               type="button"
               onClick={() => {
