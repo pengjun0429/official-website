@@ -5,9 +5,10 @@ import { useLanguage } from "@/contexts/LanguageContext";
 
 const acknowledgements = [
   { name: "成田路", contributionZh: "購買網域", contributionEn: "Purchased the domain name" },
-  { name: "蛋包飯", contributionZh: "上架設立網站與協助處理網域問題、修改網站與新增功能", contributionEn: "Set up the website and helped with domain issues, modifications, and new features" },
-  { name: "霖仙", contributionZh: "建立網站架構與設計", contributionEn: "Built the website structure and design" },
-  { name: "FUMO 秘書處", contributionZh: "許可與同意網站架設之情況", contributionEn: "Provided approval and consent for the website setup" },
+  { name: "蛋包飯", contributionZh: "上架設立網站與協助處理網域問題、修改網站與新增功能", contributionEn: "Published and set up the website; helped resolve domain issues, update the site, and add features" },
+  { name: "霖仙", contributionZh: "建立網站架構與設計", contributionEn: "Created the website structure and design" },
+  { name: "FUMO 秘書處", contributionZh: "許可與同意網站架設之情況", contributionEn: "Granted permission and consent for the website to be set up" },
+  { name: "FUMO 秘書處 科技部", contributionZh: "協助維護", contributionEn: "Assisted with website maintenance" },
 ];
 
 export default function Acknowledgements() {
@@ -28,21 +29,14 @@ export default function Acknowledgements() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="flex flex-col gap-3">
           {acknowledgements.map((entry) => (
             <Card key={entry.name} className="Div-base">
               <CardContent className="p-5 sm:p-6">
-                <div className="flex items-start gap-3">
-                  <div className="mt-0.5 rounded-full bg-secondary/10 p-2 text-secondary">
-                    <HeartHandshake className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="H2">{entry.name}</h2>
-                    <p className="mt-2 text-sm leading-6 text-foreground/70">
-                      {isEnglish ? entry.contributionEn : entry.contributionZh}
-                    </p>
-                  </div>
-                </div>
+                <h2 className="H2">{entry.name}</h2>
+                <p className="mt-2 text-sm leading-6 text-foreground/70">
+                  {isEnglish ? entry.contributionEn : entry.contributionZh}
+                </p>
               </CardContent>
             </Card>
           ))}
