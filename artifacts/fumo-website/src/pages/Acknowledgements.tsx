@@ -1,5 +1,4 @@
 import { HeartHandshake } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
 import './css/styles.css'
 import { useLanguage } from "@/contexts/LanguageContext";
 
@@ -29,16 +28,14 @@ export default function Acknowledgements() {
           </p>
         </div>
 
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-5">
           {acknowledgements.map((entry) => (
-            <Card key={entry.name} className="Div-base">
-              <CardContent className="p-5 sm:p-6">
-                <h2 className="H2">{entry.name}</h2>
-                <p className="mt-2 text-sm leading-6 text-foreground/70">
-                  {isEnglish ? entry.contributionEn : entry.contributionZh}
-                </p>
-              </CardContent>
-            </Card>
+            <article key={entry.name} className="px-5 py-3 sm:px-6 sm:py-4">
+              <h2 className="H2">{entry.name}</h2>
+              <p className="mt-2 text-sm leading-6 text-foreground/70">
+                {isEnglish ? entry.contributionEn : entry.contributionZh}
+              </p>
+            </article>
           ))}
         </div>
       </div>
