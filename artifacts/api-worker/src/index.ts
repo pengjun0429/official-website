@@ -865,12 +865,13 @@ app.post("/api/attendance/sessions", async c => {
   return c.json({ success: true, id, isOpen, isDraft: body.data.isDraft }, 201);
 });
 app.get("/api/attendance/sessions/:id", async c => {
+  const actor = await currentAccount(c);
+  if (!actor) return c.json({ error: "請先登入才能查看出席名單。" }, 401, { "Cache-Control": "no-store" });
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id <= 0) return c.json({ error: "Invalid session ID" }, 400);
   const session = await c.env.DB.prepare("SELECT id, title, event_date, is_open, is_draft, created_at FROM attendance_sessions WHERE id = ?").bind(id)
     .first<{ id: number; title: string; event_date: string | null; is_open: number; is_draft: number; created_at: string }>();
   if (!session) return c.json({ error: "Attendance session not found" }, 404);
-  const actor = await currentAccount(c);
   if (session.is_draft && (!actor || actor.admin_level < ADMIN_TIER1)) return c.json({ error: "Attendance session not found" }, 404);
   const rows = await c.env.DB.prepare("SELECT country_name, country_status, attended_at FROM attendance_records WHERE session_id = ? ORDER BY country_status ASC, country_name COLLATE NOCASE ASC")
     .bind(id).all<{ country_name: string; country_status: "member" | "observer"; attended_at: string }>();
@@ -922,8 +923,14 @@ app.get("/api/votes/:id", async c => {
   const v = await voteByPublicId(c.env.DB, c.req.param("id"));
   const actor = await currentAccount(c);
   if (!v || (!v.is_published && (!actor || actor.admin_level < ADMIN_TIER1))) return c.json({ error: "Vote not found" }, 404);
-  const ballots = await c.env.DB.prepare("SELECT * FROM ballots WHERE vote_id = ? ORDER BY created_at ASC").bind(v.id).all<BallotRow>();
-  return c.json({ ...asVote(v, ballots.results.length), ballots: v.is_closed || new Date(v.deadline) < new Date() ? ballots.results.map(b => ({ ...b, selectedOptions: jsonArray<string>(b.selected_options) })) : [] }, 200, { "Cache-Control": "private, no-store" });
+  const canViewBallotDetails = Boolean(actor && actor.admin_level >= ADMIN_TIER1);
+  const ballotCount = await c.env.DB.prepare("SELECT COUNT(*) AS ballot_count FROM ballots WHERE vote_id = ?")
+    .bind(v.id).first<{ ballot_count: number }>();
+  const canLoadBallotDetails = canViewBallotDetails && (v.is_closed || Date.parse(v.deadline) < Date.now());
+  const ballots = canLoadBallotDetails
+    ? await c.env.DB.prepare("SELECT * FROM ballots WHERE vote_id = ? ORDER BY created_at ASC").bind(v.id).all<BallotRow>()
+    : { results: [] as BallotRow[] };
+  return c.json({ ...asVote(v, Number(ballotCount?.ballot_count ?? 0)), ballots: ballots.results.map(b => ({ ...b, selectedOptions: jsonArray<string>(b.selected_options) })) }, 200, { "Cache-Control": "private, no-store" });
 });
 app.post("/api/votes/:id/ballot", async c => {
   const body = z.object({ selectedOptions: z.array(z.string().min(1)) }).safeParse(await parseJson(c));
@@ -956,13 +963,14 @@ app.get("/api/votes/:id/results", async c => {
   const id = v.id;
   const ballots = await c.env.DB.prepare("SELECT * FROM ballots WHERE vote_id = ? ORDER BY created_at ASC").bind(id).all<BallotRow>();
   const allBallots = ballots.results ?? [];
+  const canViewBallotDetails = Boolean(actor && actor.admin_level >= ADMIN_TIER1);
   const isExpired = new Date(v.deadline) < new Date();
   const canRevealVoters = Boolean(v.is_closed) || isExpired;
-  const countryVotes = allBallots.map(ballot => ({
+  const countryVotes = canViewBallotDetails ? allBallots.map(ballot => ({
     countryName: ballot.country_name,
     selectedOptions: jsonArray<string>(ballot.selected_options),
     votedAt: ballot.created_at,
-  }));
+  })) : [];
   const rows = jsonArray<string>(v.options).map(option => {
     const matching = allBallots.filter(b => jsonArray<string>(b.selected_options).includes(option));
     const count = matching.length;
@@ -973,10 +981,10 @@ app.get("/api/votes/:id/results", async c => {
       percentage,
       weightedCount: count,
       weightedPercentage: percentage,
-      voters: canRevealVoters ? matching.map(b => `@${b.voter_name}`) : [],
+      voters: canViewBallotDetails && canRevealVoters ? matching.map(b => `@${b.voter_name}`) : [],
     };
   });
-  return c.json({ voteId: id, voteName: v.name, totalVoters: allBallots.length, isClosed: Boolean(v.is_closed), isExpired, results: rows, countryVotes });
+  return c.json({ voteId: id, voteName: v.name, totalVoters: allBallots.length, isClosed: Boolean(v.is_closed), isExpired, results: rows, countryVotes }, 200, { "Cache-Control": "private, no-store" });
 });
 app.post("/api/votes/:id/close", async c => {
   const actor = await currentAccount(c);

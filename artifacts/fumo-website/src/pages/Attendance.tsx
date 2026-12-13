@@ -78,9 +78,9 @@ export default function Attendance() {
     refetchInterval: 15_000,
   });
   const selectedQuery = useQuery({
-    queryKey: ["attendance-session", selectedId],
+    queryKey: ["attendance-session", selectedId, Boolean(user)],
     queryFn: () => loadSession(selectedId!),
-    enabled: selectedId !== null,
+    enabled: selectedId !== null && Boolean(user),
     refetchInterval: 10_000,
   });
 
@@ -230,6 +230,14 @@ export default function Attendance() {
               <CardContent className="flex h-full min-h-48 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
                 <Users className="h-7 w-7" />
                 <p className="text-sm">{isEnglish ? "Select a session to see the attendance roster." : "選擇左側場次，即可查看出席名單或登記簽到。"}</p>
+              </CardContent>
+            </Card>
+          ) : !user ? (
+            <Card className="h-full min-h-48 border-amber-200 bg-amber-50/70">
+              <CardContent className="flex h-full min-h-48 flex-col items-center justify-center gap-3 p-6 text-center text-amber-900">
+                <LogIn className="h-7 w-7" />
+                <p className="text-sm">{isEnglish ? "Sign in to view the attendance roster and check in." : "登入成員國或觀察國帳戶後，即可查看出席名單並簽到。"}</p>
+                <Link href="/login" className="font-medium underline">{isEnglish ? "Sign in" : "登入"}</Link>
               </CardContent>
             </Card>
           ) : selectedQuery.isLoading ? (

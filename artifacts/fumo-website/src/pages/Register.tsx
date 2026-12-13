@@ -23,16 +23,15 @@ export default function Register() {
     event.preventDefault();
     setError(null);
     const id = voterId.trim();
-    const trimmedPassword = password.trim();
-    if (!id || !trimmedPassword) {
+    if (!id || !password) {
       setError(isEnglish ? "Enter your registration ID and password." : "請輸入註冊 ID 與密碼。");
       return;
     }
-    if (trimmedPassword.length < 4) {
+    if (password.length < 4) {
       setError(isEnglish ? "Password must contain at least 4 characters." : "密碼至少需要 4 個字元。");
       return;
     }
-    if (trimmedPassword !== confirmPassword.trim()) {
+    if (password !== confirmPassword) {
       setError(isEnglish ? "The passwords do not match." : "兩次輸入的密碼不一致。");
       return;
     }
@@ -42,7 +41,7 @@ export default function Register() {
       const response = await apiFetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voterId: id, password: trimmedPassword }),
+        body: JSON.stringify({ voterId: id, password }),
       });
       const data = await response.json();
       if (!response.ok) {

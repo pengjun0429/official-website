@@ -78,7 +78,7 @@ export default function Login() {
     event.preventDefault();
     setError(null);
     const id = voterId.trim();
-    if (!id || !password.trim()) {
+    if (!id || !password) {
       setError(isEnglish ? "Enter your ID and password." : "請輸入 ID 與密碼。");
       return;
     }
@@ -87,7 +87,7 @@ export default function Login() {
       const response = await apiFetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voterId: id, password: password.trim() }),
+        body: JSON.stringify({ voterId: id, password }),
       });
       const data = await response.json();
       if (!response.ok) {

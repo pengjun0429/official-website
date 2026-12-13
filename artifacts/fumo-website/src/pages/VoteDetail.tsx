@@ -136,7 +136,7 @@ export default function VoteDetail() {
   const [voteError, setVoteError] = useState<string | null>(null);
 
   const { data: vote, isLoading } = useQuery({
-    queryKey: ["vote", voteId],
+    queryKey: ["vote", voteId, Boolean(isAdmin)],
     queryFn: () => fetchVoteDetail(voteId),
     staleTime: 0,
     refetchInterval: 10 * 1000,
@@ -169,7 +169,7 @@ export default function VoteDetail() {
   }, [vote, isLoading, voteId, isEnglish]);
 
   const { data: results } = useQuery({
-    queryKey: ["vote-results", voteId],
+    queryKey: ["vote-results", voteId, Boolean(isAdmin)],
     queryFn: () => fetchResults(voteId),
     staleTime: 0,
     enabled: !!vote && vote.isPublished,
@@ -272,14 +272,16 @@ export default function VoteDetail() {
       lines.push(
         isEnglish ? `${r.option} (${r.count} votes ${pct.toFixed(1)}% | weighted ${r.weightedCount} votes ${wpct.toFixed(1)}%)` : `${r.option} (共 ${r.count} 人 ${pct.toFixed(1)}% | 權重計算後 ${r.weightedCount} 票 ${wpct.toFixed(1)}%)`
       );
-      if (r.voters.length === 0) {
-        lines.push(isEnglish ? "No one voted for this option" : "沒有人投這個選項");
-      } else {
-        lines.push(r.voters.join(", "));
+      if (isAdmin) {
+        if (r.voters.length === 0) {
+          lines.push(isEnglish ? "No one voted for this option" : "沒有人投這個選項");
+        } else {
+          lines.push(r.voters.join(", "));
+        }
       }
     }
     return lines.join("\n");
-  }, [results, isEnglish]);
+  }, [results, isEnglish, isAdmin]);
 
   if (isLoading) {
     return (
@@ -546,62 +548,62 @@ export default function VoteDetail() {
                         style={{ width: `${Math.min(parseFloat(r.percentage), 100)}%` }}
                       />
                     </div>
-                    {isResultsFinal && r.voters.length > 0 ? (
+                    {isAdmin && isResultsFinal && r.voters.length > 0 ? (
                       <p className="break-words text-xs text-muted-foreground">{r.voters.join(", ")}</p>
-                    ) : isResultsFinal ? (
+                    ) : isAdmin && isResultsFinal ? (
                       <p className="text-xs text-muted-foreground">{isEnglish ? "No votes for this option" : "沒有人投這個選項"}</p>
                     ) : null}
                   </motion.div>
                 ))}
               </div>
 
-              <div className="border-t border-border pt-4">
-                <p className="text-sm font-bold text-primary mb-2">{isEnglish ? `${results.totalVoters} countries voted` : `共 ${results.totalVoters} 個國家投票`}</p>
-                <div className="rounded-md border border-primary/15 bg-primary/5 p-3 sm:p-4" aria-live="polite">
-                  <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                    <p className="text-sm font-bold text-primary flex items-center gap-2">
-                      <Globe2 className="w-4 h-4" />
-                      {isEnglish ? "Live country votes" : "即時投票明細"}
+              <p className="text-sm font-bold text-primary">{isEnglish ? `${results.totalVoters} countries voted` : `共 ${results.totalVoters} 個國家投票`}</p>
+              {isAdmin && (
+                <div className="border-t border-border pt-4">
+                  <div className="rounded-md border border-primary/15 bg-primary/5 p-3 sm:p-4" aria-live="polite">
+                    <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                      <p className="text-sm font-bold text-primary flex items-center gap-2">
+                        <Globe2 className="w-4 h-4" />
+                        {isEnglish ? "Live country votes" : "即時投票明細"}
+                      </p>
+                      <span className="text-xs text-muted-foreground">
+                        {isEnglish ? "Country · choice" : "國家・投票選項"}
+                      </span>
+                    </div>
+                    {countryVotes.length > 0 ? (
+                      <div className="space-y-2">
+                        {countryVotes.map((countryVote) => (
+                          <div
+                            key={`${countryVote.countryName}-${countryVote.votedAt}`}
+                            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md bg-white px-3 py-2 text-sm"
+                          >
+                            <span className="min-w-0 break-words font-semibold text-primary">{countryVote.countryName}</span>
+                            <span className="min-w-0 flex-1 break-words text-foreground">
+                              {countryVote.selectedOptions.join("、")}
+                            </span>
+                            <time className="text-xs text-muted-foreground" dateTime={countryVote.votedAt}>
+                              {formatVoteTime(countryVote.votedAt, isEnglish ? "en-US" : "zh-TW")}
+                            </time>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">
+                        {isEnglish ? "No countries have voted yet." : "目前還沒有國家投票。"}
+                      </p>
+                    )}
+                    <p className="mt-3 text-xs text-muted-foreground">
+                      {isEnglish ? "Only the country and selected option are shown while voting is open." : "投票進行中只顯示國家與所選選項，不公開代表姓名。"}
                     </p>
-                    <span className="text-xs text-muted-foreground">
-                      {isEnglish ? "Country · choice" : "國家・投票選項"}
-                    </span>
                   </div>
-                  {countryVotes.length > 0 ? (
-                    <div className="space-y-2">
-                      {countryVotes.map((countryVote) => (
-                        <div
-                          key={`${countryVote.countryName}-${countryVote.votedAt}`}
-                          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md bg-white px-3 py-2 text-sm"
-                        >
-                          <span className="min-w-0 break-words font-semibold text-primary">{countryVote.countryName}</span>
-                          <span className="min-w-0 flex-1 break-words text-foreground">
-                            {countryVote.selectedOptions.join("、")}
-                          </span>
-                          <time className="text-xs text-muted-foreground" dateTime={countryVote.votedAt}>
-                            {formatVoteTime(countryVote.votedAt, isEnglish ? "en-US" : "zh-TW")}
-                          </time>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      {isEnglish ? "No countries have voted yet." : "目前還沒有國家投票。"}
-                    </p>
-                  )}
-                  <p className="mt-3 text-xs text-muted-foreground">
-                    {isEnglish ? "Only the country and selected option are shown while voting is open." : "投票進行中只顯示國家與所選選項，不公開代表姓名。"}
-                  </p>
                 </div>
-                {isResultsFinal && (
-                  <>
-                    <div className="rounded-md bg-muted p-3 sm:p-4">
-                      <p className="break-all whitespace-pre-wrap text-xs font-mono text-muted-foreground">{formattedOutput}</p>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-2">{isEnglish ? "Copy the format above to upload it to the voting records." : "可複製上述文字格式用於上傳至投票紀錄。"}</p>
-                  </>
-                )}
-              </div>
+              )}
+              {isResultsFinal && (
+                <div className="rounded-md bg-muted p-3 sm:p-4">
+                  <p className="break-all whitespace-pre-wrap text-xs font-mono text-muted-foreground">{formattedOutput}</p>
+                  <p className="mt-2 text-xs text-muted-foreground">{isEnglish ? "Copy the format above to upload it to the voting records." : "可複製上述文字格式用於上傳至投票紀錄。"}</p>
+                </div>
+              )}
             </CardContent>
           </Card>
         )}

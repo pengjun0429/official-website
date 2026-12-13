@@ -145,12 +145,12 @@ export default function Admin() {
 
   const handleResetPassword = async () => {
     setMessage(null, null);
-    if (!resetTarget.trim() || !resetPassword.trim()) {
+    if (!resetTarget.trim() || !resetPassword) {
       setActionError("請輸入目標 ID 和新密碼。");
       return;
     }
     try {
-      await updateAccount(resetTarget.trim(), { newPassword: resetPassword.trim() });
+      await updateAccount(resetTarget.trim(), { newPassword: resetPassword });
       setMessage(null, isEnglish ? "Password reset successfully" : "密碼重設成功");
       setResetPassword("");
       setResetTarget("");
