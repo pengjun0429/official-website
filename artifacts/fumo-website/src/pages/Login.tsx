@@ -1,5 +1,5 @@
 import { apiFetch, discordOAuthStartUrl } from "@/lib/api";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation } from "wouter";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,9 @@ export default function Login() {
   const { login, user, loading: authLoading } = useAuth();
   const [location] = useLocation();
   const [error, setError] = useState<string | null>(null);
+  const [passwordLoginId, setPasswordLoginId] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordSubmitting, setPasswordSubmitting] = useState(false);
   const query = new URLSearchParams(location.split("?")[1] || "");
   const requestedNext = query.get("next");
   const returnTo = requestedNext && requestedNext.startsWith("/") && !requestedNext.startsWith("//") && !requestedNext.includes("\\")
@@ -67,6 +70,31 @@ export default function Login() {
   }, [authLoading, discordResult, isEnglish, login, returnTo, user]);
 
   const startDiscord = () => window.location.assign(discordOAuthStartUrl(user ? "link" : "login"));
+  const submitPasswordLogin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError(null);
+    setPasswordSubmitting(true);
+    try {
+      const response = await apiFetch("/api/auth/password/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voterId: passwordLoginId.trim(), password }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.user?.voterId) {
+        setError(response.status === 401
+          ? (isEnglish ? "The administrator ID or password is incorrect, or this account is not allowed to use password sign-in." : "管理員 ID 或密碼錯誤，或此帳號未獲准使用密碼登入。")
+          : (isEnglish ? "Could not sign in. Check the ID and try again." : "無法登入，請檢查 ID 後再試。"));
+        return;
+      }
+      login({ voterId: data.user.voterId, voterName: data.user.voterName, countryName: data.user.countryName, adminLevel: data.user.adminLevel ?? 0 });
+      window.location.assign(returnTo);
+    } catch {
+      setError(isEnglish ? "Could not reach the sign-in service. Please try again." : "目前無法連線至登入服務，請稍後再試。");
+    } finally {
+      setPasswordSubmitting(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-muted/20 py-16">
@@ -77,7 +105,7 @@ export default function Login() {
               <KeyRound className="w-6 h-6" />{isEnglish ? "Sign in to FUMO" : "登入 FUMO 帳戶"}
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
-              {isEnglish ? "Sign in only with Discord. Your Discord ID must be listed in FUMO's official registration sheet." : "僅使用 Discord 登入；你的 Discord ID 必須列於 FUMO 官方註冊名單。"}
+              {isEnglish ? "Sign in with Discord, or use password sign-in if you are one of the two designated administrators." : "可使用 Discord 登入；僅指定的兩個管理員帳號另可使用密碼登入。"}
             </p>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -88,6 +116,28 @@ export default function Login() {
             <p className="text-center text-xs text-muted-foreground">
               {isEnglish ? "Discord ID is checked against the existing FUMO registration list. The list itself is not changed by sign-in." : "登入時會核對既有 FUMO 註冊名單，不會修改名單內容。"}
             </p>
+            {!user && <>
+              <p className="text-center text-xs text-muted-foreground">{isEnglish ? "— Or administrator-only password sign-in —" : "— 或使用管理員專用密碼登入 —"}</p>
+              <section className="rounded-md border border-border/70 bg-muted/20 p-4" aria-labelledby="admin-password-login-title">
+                <h2 id="admin-password-login-title" className="text-sm font-semibold text-primary">{isEnglish ? "Administrator-only password sign-in" : "管理員專用密碼登入"}</h2>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  {isEnglish ? "Only these two administrator Discord IDs are allowed. All other accounts must use Discord." : "僅限以下兩個管理員 Discord ID；其他帳號請使用 Discord 登入。"}
+                  <br /><span className="font-mono">1454233406438248559</span>
+                  <br /><span className="font-mono">962257272518635522</span>
+                </p>
+                <form className="mt-4 space-y-3" onSubmit={submitPasswordLogin}>
+                  <label className="block text-sm font-medium" htmlFor="admin-password-login-id">{isEnglish ? "Administrator Discord ID" : "管理員 Discord ID"}
+                    <input id="admin-password-login-id" name="username" type="text" inputMode="numeric" autoComplete="username" pattern="[0-9]{17,20}" maxLength={20} required value={passwordLoginId} onChange={event => setPasswordLoginId(event.target.value)} className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground" />
+                  </label>
+                  <label className="block text-sm font-medium" htmlFor="admin-password-login-password">{isEnglish ? "Password" : "密碼"}
+                    <input id="admin-password-login-password" name="password" type="password" autoComplete="current-password" maxLength={256} required value={password} onChange={event => setPassword(event.target.value)} className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground" />
+                  </label>
+                  <Button type="submit" className="w-full justify-center" disabled={passwordSubmitting}>
+                    {passwordSubmitting ? (isEnglish ? "Signing in…" : "登入中…") : (isEnglish ? "Sign in with password (administrators only)" : "使用密碼登入（僅限管理員）")}
+                  </Button>
+                </form>
+              </section>
+            </>}
             {error && <div className="flex items-center gap-2 text-red-600 bg-red-50 p-3 rounded-md" role="alert"><AlertTriangle className="w-4 h-4 shrink-0" /><span className="text-sm">{error}</span></div>}
             <p className="text-center text-sm text-muted-foreground">
               {isEnglish ? "New to FUMO?" : "尚未使用 Discord 註冊？"}{" "}

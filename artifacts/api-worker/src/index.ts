@@ -10,6 +10,7 @@ import { botPresenceSchema, parseStoredBotPresence, selectBotPresenceActivity, s
 import { findRegistrationById } from "./registrationRoster";
 import { maintenanceEndAt, maintenanceStatus, maintenanceUpdateSchema, type MaintenanceSettingsRow } from "./maintenanceSettings";
 import { findAttendanceState, normalizeCountryName } from "./attendanceCountry";
+import { canUseAdminPasswordLogin } from "./passwordLogin";
 interface Env {
   DB: D1Database;
   CORS_ORIGIN?: string;
@@ -396,6 +397,17 @@ app.get("/api/auth/discord/callback", async c => {
   if (oauthState.flow === "link") return discordResultResponse("/login", "connected", redirectUri, [clearCookie]);
   const session = await createSession(c.env.DB, voterAccount.voter_id);
   return discordResultResponse("/login", "login", redirectUri, [sessionCookie(session.raw, session.maxAge), clearCookie]);
+});
+
+app.post("/api/auth/password/login", async c => {
+  const body = z.object({ voterId: z.string().trim().regex(/^\d{17,20}$/), password: z.string().min(1).max(256) }).safeParse(await parseJson(c));
+  if (!body.success) return c.json({ error: "invalid_input" }, 400, { "Cache-Control": "no-store" });
+  const candidate = await account(c.env.DB, body.data.voterId);
+  const allowed = Boolean(candidate && canUseAdminPasswordLogin(candidate.voter_id, candidate.admin_level));
+  const valid = allowed && candidate ? await verifyPassword(body.data.password, candidate.password_hash) : false;
+  if (!candidate || !valid) return c.json({ error: "invalid_credentials" }, 401, { "Cache-Control": "no-store" });
+  const session = await createSession(c.env.DB, candidate.voter_id);
+  return json({ user: publicUser(candidate) }, 200, { "Set-Cookie": sessionCookie(session.raw, session.maxAge), "Cache-Control": "no-store" });
 });
 
 app.get("/api/members", async c => { try { return c.json({ ...(await members()), cached: Boolean(membersCache), lastUpdated: membersCache ? new Date(membersCache.at).toISOString() : null }); } catch (error) { console.error("Failed to fetch member states", error); return c.json({ error: "無法載入成員國資料，請稍後再試。" }, 502); } });
