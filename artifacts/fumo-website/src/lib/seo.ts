@@ -155,7 +155,7 @@ export function getRouteSeo(path: string, isEnglish = false): SeoMetadata {
   if (normalized === "/admin" || normalized === "/login" || normalized === "/register" || normalized === "/votes/create" || /^\/votes\/[^/]+\/edit$/.test(normalized)) {
     return {
       title: isEnglish ? `Account service｜${SITE_NAME}` : `帳戶服務｜${SITE_NAME}`,
-      description: isEnglish ? "Sign-in and account administration." : "登入與帳戶管理頁面。",
+      description: isEnglish ? "Discord OAuth sign-in and account administration." : "Discord OAuth 登入與帳戶管理頁面。",
       path: normalized,
       language,
       robots: "noindex, nofollow",

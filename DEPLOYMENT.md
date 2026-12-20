@@ -37,15 +37,13 @@ pnpm exec wrangler d1 migrations apply fumo-production --local
 pnpm exec wrangler d1 migrations apply fumo-production --remote
 ```
 
-包含管理操作紀錄功能的 Worker 版本，必須先成功套用 `0004_admin_audit_logs.sql` 再部署 Worker。新增自訂投票 ID 與例行大會分區時，先套用 `0005_vote_ids_and_regular_meetings.sql`；新增草稿與預約開始功能時，先套用 `0006_vote_drafts_and_scheduling.sql`；新增 Google 帳戶連結時，先套用 `0007_google_oauth_account_links.sql`；新增 Discord 帳戶連結時，先套用 `0014_discord_oauth_account_links.sql`；使用 Bot 直接發送投票開始通知時，先套用 `0016_vote_bot_announcements.sql`；新增網站維護控制時，先套用 `0018_site_maintenance.sql`。這些 migration 只新增資料表與索引，不修改既有帳戶、投票或選票內容。部署前可先執行 `pnpm exec wrangler d1 migrations list fumo-production --remote` 檢查套用狀態。
+包含管理操作紀錄功能的 Worker 版本，必須先成功套用 `0004_admin_audit_logs.sql` 再部署 Worker。新增自訂投票 ID 與例行大會分區時，先套用 `0005_vote_ids_and_regular_meetings.sql`；新增草稿與預約開始功能時，先套用 `0006_vote_drafts_and_scheduling.sql`；舊版 Google 帳戶連結資料使用 `0007_google_oauth_account_links.sql`；Discord 帳戶連結使用 `0014_discord_oauth_account_links.sql`；使用 Bot 直接發送投票開始通知時，先套用 `0016_vote_bot_announcements.sql`；新增網站維護控制時，先套用 `0018_site_maintenance.sql`。這些 migration 只新增資料表與索引，不修改既有帳戶、投票或選票內容。部署前可先執行 `pnpm exec wrangler d1 migrations list fumo-production --remote` 檢查套用狀態。
 
 管理員建立投票時可選擇立即公開、儲存為僅管理員可見的草稿，或設定未來開始時間。預約投票會公開顯示為「即將開始」，到開始時間後由 API 自動允許投票；投票時間由 API 即時判斷，不依賴排程服務。草稿可由管理員在投票詳情頁手動發布，發布操作會寫入管理操作紀錄。
 
 投票日期輸入與顯示依介面語言決定時區：繁體中文使用 `Asia/Taipei`，英文使用 `Europe/Paris`（包含巴黎夏令時間）；API 與 D1 一律保存 UTC 瞬間。新建投票時由管理員自行輸入並可編輯標題與例會次數；Bot 通知標題依該投票實際保存的名稱和次數動態組成，例如輸入「例行大會」和 `43` 時為「第 43 次例行大會通知」。既有投票仍載入原資料，不會回寫或更改。
 
-Google OAuth 使用 Cloudflare Worker secrets `GOOGLE_CLIENT_ID` 與 `GOOGLE_CLIENT_SECRET`。Google Cloud OAuth 用戶端需登記以下 Authorized redirect URI（必須完全相符）：`https://www.micronationfumo.org/api/auth/google/callback`。Worker 僅請求 `openid email profile` 身分範圍；只將 Google subject 與已驗證電子郵件寫入 D1，不保存 OAuth 存取權杖或更新權杖，也不授權讀取 Google Drive 或 Sheets。第一次綁定必須先以既有 FUMO 帳戶登入；只有已綁定的 Google 帳戶可用於後續登入。
-
-Discord OAuth 使用 Cloudflare Worker secrets `DISCORD_CLIENT_ID` 與 `DISCORD_CLIENT_SECRET`。Discord Developer Portal 需登記以下 Redirect URL（必須完全相符）：`https://www.micronationfumo.org/api/auth/discord/callback`。Worker 僅請求 `identify`；Discord 使用者 ID 必須存在於 FUMO 註冊名單，才可建立或登入對應帳戶。Discord 登入會與既有 session、ID／密碼登入及 Google 登入共用同一套 FUMO 帳戶與權限，不會移除或取代任何現有登入方式。
+Discord OAuth 是網站唯一的登入與註冊方式，使用 Cloudflare Worker secrets `DISCORD_CLIENT_ID` 與 `DISCORD_CLIENT_SECRET`。Discord Developer Portal 需登記以下 Redirect URL（必須完全相符）：`https://www.micronationfumo.org/api/auth/discord/callback`。Worker 僅請求 `identify`，在伺服器端完成授權碼交換及 PKCE 驗證後，以 Discord ID 唯讀核對既有 FUMO 註冊名單；符合者才會建立或登入對應帳戶。登入不會寫入或修改 Google 試算表。既有 Google 帳戶連結資料與 D1 schema 會保留，但不再作為 OAuth 登入方式。
 
 ## 4. 部署 API
 
@@ -80,7 +78,7 @@ Pages Functions 必須放在 repository root 的 `functions/` 目錄，而非前
 
 - D1 migrations 會建立投票、選票、帳戶、登入 session 與管理操作紀錄資料表；新增 Worker 功能前應先套用相應 migration。
 - 文件工作區需先套用 `artifacts/api-worker/migrations/0013_fumo_document_workspace.sql`，再部署 Worker；此 migration 只新增文件與分享資料表。主站 `/documents/` 會使用既有 FUMO session，公開 `/share/:id` 頁面不要求登入。
-- Worker 使用 Web Crypto PBKDF2 儲存密碼雜湊，不依賴 Node.js native module。
+- 網站登入與註冊僅使用 Discord OAuth；既有帳戶的 `password_hash` 欄位及密碼管理資料保留相容，密碼不再作為登入憑證。
 - 不會自動建立預設超級管理員。請透過既有安全的管理流程建立第一個管理員帳號，並確認部署後資料庫中沒有使用弱密碼的舊管理員帳號。
 - 成員與投票資格資料仍由公開 Google Sheet 讀取；投票與帳戶資料則完全寫入 D1。
 

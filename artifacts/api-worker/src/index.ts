@@ -1,23 +1,19 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
-import { buildGoogleAuthorizationUrl, createPkceChallenge, fetchGoogleIdentity, randomToken } from "./googleOAuth";
 import { buildDiscordAuthorizationUrl, createPkceChallenge as createDiscordPkceChallenge, fetchDiscordIdentity, randomToken as randomDiscordToken } from "./discordOAuth";
 import { deliverWebhook, dispatchVoteEvent, DISCORD_ROLE_ID, normalizeDiscordRoleIds, normalizeWebhookEvents, runVoteNotificationSweep, validateWebhookUrl, voteWebhookPayload, webhookSecret, webhookSummary, WEBHOOK_EVENTS, type WebhookEvent, type WebhookRow } from "./voteWebhooks";
 import { canEditVoteDraft, validateVoteDraftFields } from "./voteDrafts";
 import { hasValidBotBearerToken, storedUtcInstantToIso } from "./botVoteAnnouncements";
 import { botAnnouncementSchema } from "./botAnnouncementSchema";
 import { botPresenceSchema, parseStoredBotPresence, selectBotPresenceActivity, serializeBotPresence } from "./botPresence";
-import { findRegistrationByEmail, findRegistrationById } from "./registrationRoster";
+import { findRegistrationById } from "./registrationRoster";
 import { maintenanceEndAt, maintenanceStatus, maintenanceUpdateSchema, type MaintenanceSettingsRow } from "./maintenanceSettings";
 import { findAttendanceState, normalizeCountryName } from "./attendanceCountry";
 interface Env {
   DB: D1Database;
   CORS_ORIGIN?: string;
   SESSION_TTL_DAYS?: string;
-  GOOGLE_CLIENT_ID?: string;
-  GOOGLE_CLIENT_SECRET?: string;
-  GOOGLE_REDIRECT_URI?: string;
   DISCORD_CLIENT_ID?: string;
   DISCORD_CLIENT_SECRET?: string;
   DISCORD_REDIRECT_URI?: string;
@@ -87,12 +83,7 @@ const DOCUMENT_ID_RE = /^[A-Za-z0-9_-]{1,48}$/;
 const DOCUMENT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_DOCUMENT_CHARS = 200000;
 const MAX_SHARE_CHARS = 24000;
-const GOOGLE_STATE_COOKIE = "fumo_google_oauth_state";
 const CSRF_COOKIE = "__Host-fumo_csrf";
-const LOGIN_RATE_LIMIT = 5;
-const LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-const DEFAULT_GOOGLE_REDIRECT_URI = "https://www.micronationfumo.org/api/auth/google/callback";
 const DISCORD_STATE_COOKIE = "fumo_discord_oauth_state";
 const DEFAULT_DISCORD_REDIRECT_URI = "https://www.micronationfumo.org/api/auth/discord/callback";
 
@@ -280,25 +271,6 @@ function clearSessionCookie() { return `${SESSION_COOKIE}=; Max-Age=0; Path=/; H
 function csrfCookie(token: string) { return `${CSRF_COOKIE}=${encodeURIComponent(token)}; Max-Age=${SESSION_TTL_DAYS * 86400}; Path=/; Secure; SameSite=Lax`; }
 function randomCsrfToken() { return toB64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
 function safeTokenEqual(left: string | null, right: string | null) { return Boolean(left && right && left.length === right.length && left === right); }
-function loginClientKey(c: any) { return c.req.header("CF-Connecting-IP") || "unknown"; }
-function loginRateStatus(keys: string[]) {
-  const now = Date.now();
-  for (const key of keys) {
-    const entry = loginAttempts.get(key);
-    if (entry && entry.resetAt > now && entry.count >= LOGIN_RATE_LIMIT) return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-    if (entry && entry.resetAt <= now) loginAttempts.delete(key);
-  }
-  return 0;
-}
-function recordLoginFailure(keys: string[]) {
-  const now = Date.now();
-  for (const key of keys) {
-    const entry = loginAttempts.get(key);
-    if (!entry || entry.resetAt <= now) loginAttempts.set(key, { count: 1, resetAt: now + LOGIN_RATE_WINDOW_MS });
-    else entry.count += 1;
-  }
-}
-function clearLoginFailures(keys: string[]) { for (const key of keys) loginAttempts.delete(key); }
 async function createSession(db: D1Database, voterId: string) { const raw = toB64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); const hash = await sessionHash(raw); const days = SESSION_TTL_DAYS; await db.prepare("DELETE FROM auth_sessions WHERE expires_at <= datetime('now') OR voter_id = ?").bind(voterId).run(); await db.prepare("INSERT INTO auth_sessions (token_hash, voter_id, expires_at) VALUES (?, ?, datetime('now', ?))").bind(hash, voterId, `+${days} days`).run(); return { raw, maxAge: days * 86400 }; }
 async function currentAccount(c: any): Promise<Account | null> { const token = cookieValue(c, SESSION_COOKIE); if (!token) return null; const row = await c.env.DB.prepare("SELECT a.* FROM auth_sessions s JOIN voter_accounts a ON a.voter_id = s.voter_id WHERE s.token_hash = ? AND s.expires_at > datetime('now')").bind(await sessionHash(token)).first() as Account | null; return row ?? null; }
 function publicUser(a: Account) { return { voterId: a.voter_id, voterName: a.voter_name, countryName: a.country_name, adminLevel: a.admin_level }; }
@@ -308,25 +280,6 @@ function auditStatement(db: D1Database, actor: Account, action: string, targetTy
     .bind(actor.voter_id, actor.voter_name, action, targetType, String(targetId), JSON.stringify(details));
 }
 function parseAuditDetails(value: string) { try { return JSON.parse(value) as Record<string, unknown>; } catch { return {}; } }
-function googleRedirectUri(env: Env) {
-  const candidate = env.GOOGLE_REDIRECT_URI?.trim() || DEFAULT_GOOGLE_REDIRECT_URI;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== "https:" || parsed.hostname !== "www.micronationfumo.org" || parsed.pathname !== "/api/auth/google/callback" || parsed.search || parsed.hash) return DEFAULT_GOOGLE_REDIRECT_URI;
-    return parsed.toString();
-  } catch {
-    return DEFAULT_GOOGLE_REDIRECT_URI;
-  }
-}
-function googleStateCookie(state: string) { return `${GOOGLE_STATE_COOKIE}=${encodeURIComponent(state)}; Max-Age=600; Path=/api/auth/google/callback; HttpOnly; Secure; SameSite=Lax`; }
-function clearGoogleStateCookie() { return `${GOOGLE_STATE_COOKIE}=; Max-Age=0; Path=/api/auth/google/callback; HttpOnly; Secure; SameSite=Lax`; }
-function googleResultResponse(path: string, result: string, redirectUri: string, cookies: string[] = []) {
-  const destination = new URL(path, new URL(redirectUri).origin);
-  destination.searchParams.set("google", result);
-  const headers = new Headers({ Location: destination.toString(), "Cache-Control": "no-store", Pragma: "no-cache" });
-  for (const cookie of cookies) headers.append("Set-Cookie", cookie);
-  return new Response(null, { status: 302, headers });
-}
 function discordRedirectUri(env: Env) {
   const candidate = env.DISCORD_REDIRECT_URI?.trim() || DEFAULT_DISCORD_REDIRECT_URI;
   try {
@@ -360,9 +313,8 @@ const app: App = new Hono();
 app.use("/*", async (c, next) => { const origin = c.req.header("Origin"); const allowed = (c.env.CORS_ORIGIN || "").split(",").map(v => v.trim()).filter(Boolean); return cors({ origin: origin && (allowed.length === 0 || allowed.includes(origin)) ? origin : (allowed[0] || "https://fumo-api.micronationfumo.workers.dev"), credentials: true, allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allowHeaders: ["Content-Type", "X-CSRF-Token"] })(c, next); });
 app.use("/*", async (c, next) => {
   const method = c.req.method.toUpperCase();
-  const publicAuth = ["/api/auth/login", "/api/auth/register"].includes(c.req.path);
   const internalBot = c.req.path.startsWith("/api/internal/bot/") && Boolean(c.req.header("Authorization"));
-  if (!["GET", "HEAD", "OPTIONS"].includes(method) && !publicAuth && !internalBot) {
+  if (!["GET", "HEAD", "OPTIONS"].includes(method) && !internalBot) {
     const supplied = c.req.header("X-CSRF-Token") || null;
     const stored = cookieValue(c, CSRF_COOKIE);
     if (!safeTokenEqual(supplied, stored)) {
@@ -387,107 +339,6 @@ app.get("/api/healthz", c => {
   }
   return c.json({ status: "ok" });
 });
-app.get("/api/auth/google/start", async c => {
-  const clientId = c.env.GOOGLE_CLIENT_ID?.trim();
-  const clientSecret = c.env.GOOGLE_CLIENT_SECRET?.trim();
-  const redirectUri = googleRedirectUri(c.env);
-  if (!clientId || !clientSecret) return googleResultResponse("/login", "not_configured", redirectUri, [clearGoogleStateCookie()]);
-
-  const flow = c.req.query("mode") ?? "login";
-  if (flow !== "login" && flow !== "link") return googleResultResponse("/login", "failed", redirectUri, [clearGoogleStateCookie()]);
-  const actor = flow === "link" ? await currentAccount(c) : null;
-  if (flow === "link" && !actor) return googleResultResponse("/login", "sign_in_first", redirectUri, [clearGoogleStateCookie()]);
-
-  const state = randomToken();
-  const verifier = randomToken();
-  const stateHash = await sessionHash(state);
-  const requestedReturnTo = c.req.query("next");
-  const returnTo = flow === "link" ? "/login" : (requestedReturnTo === "/documents" || requestedReturnTo === "/documents/" ? requestedReturnTo : "/votes");
-  await c.env.DB.prepare("DELETE FROM google_oauth_states WHERE expires_at <= datetime('now')").run();
-  await c.env.DB.prepare("INSERT INTO google_oauth_states (state_hash, flow, voter_id, return_to, code_verifier, expires_at) VALUES (?, ?, ?, ?, ?, datetime('now', '+10 minutes'))")
-    .bind(stateHash, flow, actor?.voter_id ?? null, returnTo, verifier).run();
-
-  const challenge = await createPkceChallenge(verifier);
-  const authorizationUrl = buildGoogleAuthorizationUrl(clientId, redirectUri, state, challenge);
-  return new Response(null, { status: 302, headers: { Location: authorizationUrl, "Set-Cookie": googleStateCookie(state), "Cache-Control": "no-store", Pragma: "no-cache" } });
-});
-
-app.get("/api/auth/google/callback", async c => {
-  const redirectUri = googleRedirectUri(c.env);
-  const state = c.req.query("state");
-  const stateCookie = cookieValue(c, GOOGLE_STATE_COOKIE);
-  const clearCookie = clearGoogleStateCookie();
-  if (!state || !stateCookie || state !== stateCookie) return googleResultResponse("/login", "invalid_state", redirectUri, [clearCookie]);
-
-  const stateHash = await sessionHash(state);
-  const oauthState = await c.env.DB.prepare("SELECT flow, voter_id, return_to, code_verifier FROM google_oauth_states WHERE state_hash = ? AND expires_at > datetime('now')")
-    .bind(stateHash).first<{ flow: "login" | "link"; voter_id: string | null; return_to: string; code_verifier: string }>();
-  if (!oauthState) return googleResultResponse("/login", "invalid_state", redirectUri, [clearCookie]);
-  await c.env.DB.prepare("DELETE FROM google_oauth_states WHERE state_hash = ?").bind(stateHash).run();
-
-  const returnTo = ["/votes", "/documents", "/documents/"].includes(oauthState.return_to) ? oauthState.return_to : "/login";
-  const googleError = c.req.query("error");
-  if (googleError) return googleResultResponse("/login", googleError === "access_denied" ? "denied" : "failed", redirectUri, [clearCookie]);
-
-  const clientId = c.env.GOOGLE_CLIENT_ID?.trim();
-  const clientSecret = c.env.GOOGLE_CLIENT_SECRET?.trim();
-  const code = c.req.query("code");
-  if (!clientId || !clientSecret) return googleResultResponse("/login", "not_configured", redirectUri, [clearCookie]);
-  if (!code || code.length > 2048) return googleResultResponse("/login", "failed", redirectUri, [clearCookie]);
-
-  if (oauthState.flow === "link") {
-    const actor = await currentAccount(c);
-    if (!actor || actor.voter_id !== oauthState.voter_id) return googleResultResponse("/login", "session_changed", redirectUri, [clearCookie]);
-  }
-
-  const identity = await fetchGoogleIdentity(code, oauthState.code_verifier, clientId, clientSecret, redirectUri);
-  if (!identity) return googleResultResponse("/login", "failed", redirectUri, [clearCookie]);
-
-  if (oauthState.flow === "link") {
-    const voterId = oauthState.voter_id;
-    if (!voterId || !(await account(c.env.DB, voterId))) return googleResultResponse("/login", "session_changed", redirectUri, [clearCookie]);
-    const owner = await c.env.DB.prepare("SELECT voter_id FROM google_account_links WHERE google_sub = ?").bind(identity.subject).first<{ voter_id: string }>();
-    if (owner && owner.voter_id !== voterId) return googleResultResponse("/login", "google_already_linked", redirectUri, [clearCookie]);
-    const currentLink = await c.env.DB.prepare("SELECT google_sub FROM google_account_links WHERE voter_id = ?").bind(voterId).first<{ google_sub: string }>();
-    if (currentLink && currentLink.google_sub !== identity.subject) return googleResultResponse("/login", "account_already_linked", redirectUri, [clearCookie]);
-    if (currentLink) {
-      await c.env.DB.prepare("UPDATE google_account_links SET google_email = ?, updated_at = datetime('now') WHERE voter_id = ?").bind(identity.email, voterId).run();
-    } else {
-      try {
-        await c.env.DB.prepare("INSERT INTO google_account_links (voter_id, google_sub, google_email) VALUES (?, ?, ?)").bind(voterId, identity.subject, identity.email).run();
-      } catch {
-        return googleResultResponse("/login", "google_already_linked", redirectUri, [clearCookie]);
-      }
-    }
-    return googleResultResponse(returnTo, "connected", redirectUri, [clearCookie]);
-  }
-
-  const registration = findRegistrationByEmail(await registrations(), identity.email);
-  if (!registration) return googleResultResponse("/login", "email_not_allowed", redirectUri, [clearCookie]);
-  const existingLink = await c.env.DB.prepare("SELECT voter_id FROM google_account_links WHERE google_sub = ?").bind(identity.subject).first<{ voter_id: string }>();
-  if (existingLink && existingLink.voter_id !== registration.id) return googleResultResponse("/login", "google_already_linked", redirectUri, [clearCookie]);
-  let voterAccount = await account(c.env.DB, registration.id);
-  if (!voterAccount) {
-    await c.env.DB.prepare("INSERT INTO voter_accounts (voter_id, voter_name, country_name, password_hash) VALUES (?, ?, ?, ?)")
-      .bind(registration.id, registration.voterName, registration.countryName, await hashPassword(randomToken(32))).run();
-    voterAccount = await account(c.env.DB, registration.id);
-  }
-  if (!voterAccount) return googleResultResponse("/login", "failed", redirectUri, [clearCookie]);
-  const currentLink = await c.env.DB.prepare("SELECT google_sub FROM google_account_links WHERE voter_id = ?").bind(voterAccount.voter_id).first<{ google_sub: string }>();
-  if (currentLink && currentLink.google_sub !== identity.subject) return googleResultResponse("/login", "account_already_linked", redirectUri, [clearCookie]);
-  if (!currentLink) {
-    try {
-      await c.env.DB.prepare("INSERT INTO google_account_links (voter_id, google_sub, google_email) VALUES (?, ?, ?)").bind(voterAccount.voter_id, identity.subject, identity.email).run();
-    } catch {
-      return googleResultResponse("/login", "google_already_linked", redirectUri, [clearCookie]);
-    }
-  } else {
-    await c.env.DB.prepare("UPDATE google_account_links SET google_email = ?, updated_at = datetime('now') WHERE voter_id = ?").bind(identity.email, voterAccount.voter_id).run();
-  }
-  const session = await createSession(c.env.DB, voterAccount.voter_id);
-  return googleResultResponse(returnTo, "login", redirectUri, [sessionCookie(session.raw, session.maxAge), clearCookie]);
-});
-
 app.get("/api/auth/discord/start", async c => {
   const clientId = c.env.DISCORD_CLIENT_ID?.trim();
   const clientSecret = c.env.DISCORD_CLIENT_SECRET?.trim();
@@ -992,34 +843,7 @@ app.post("/api/votes/:id/close", async c => {
   return c.json({ success: true, message: "Vote closed" });
 });
 
-app.post("/api/auth/register", async c => { const body = z.object({ voterId: z.string().trim().min(1), password: z.string().min(4) }).safeParse(await parseJson(c)); if (!body.success) return c.json({ error: "請填寫 Discord ID 與密碼。" }, 400); const identity = findRegistrationById(await registrations(), body.data.voterId); if (!identity) return c.json({ error: "此 ID 不在註冊名單中，請先由管理員加入註冊名單。" }, 403); if (await account(c.env.DB, body.data.voterId)) return c.json({ error: "Account already exists. Please login instead." }, 409); await c.env.DB.prepare("INSERT INTO voter_accounts (voter_id, voter_name, country_name, password_hash) VALUES (?, ?, ?, ?)").bind(body.data.voterId, identity.voterName, identity.countryName, await hashPassword(body.data.password)).run(); return c.json({ success: true, voterId: body.data.voterId, voterName: identity.voterName }); });
 app.get("/api/auth/me", async c => { const a = await currentAccount(c); return a ? c.json(publicUser(a)) : c.json({ user: null }, 401); });
-app.post("/api/auth/login", async c => {
-  const body = z.object({ voterId: z.string().trim().min(1), password: z.string().min(1) }).safeParse(await parseJson(c));
-  if (!body.success) return c.json({ error: "Invalid input" }, 400);
-  const clientKey = loginClientKey(c);
-  const accountKey = `${clientKey}:${body.data.voterId}`;
-  const retryAfter = loginRateStatus([clientKey, accountKey]);
-  if (retryAfter > 0) return c.json({ error: "登入嘗試過於頻繁，請稍後再試。" }, 429, { "Retry-After": String(retryAfter), "Cache-Control": "no-store" });
-  const failed = (status: 403 | 503, payload: Record<string, string>) => { recordLoginFailure([clientKey, accountKey]); return c.json(payload, status, { "Cache-Control": "no-store" }); };
-  let registration: RegistrationEntry | null;
-  try {
-    registration = findRegistrationById(await registrations(), body.data.voterId);
-  } catch {
-    return c.json({ error: "無法驗證目前官方註冊名單，請稍後再試。" }, 503, { "Cache-Control": "no-store" });
-  }
-  if (!registration) return failed(403, { error: "登入資料不正確。" });
-  const a = await account(c.env.DB, body.data.voterId);
-  if (!a) return failed(403, { error: "登入資料不正確。" });
-  if (!(await verifyPassword(body.data.password, a.password_hash))) return failed(403, { error: "登入資料不正確。" });
-  if (a.voter_name !== registration.voterName || a.country_name !== registration.countryName) {
-    await c.env.DB.prepare("UPDATE voter_accounts SET voter_name = ?, country_name = ?, updated_at = datetime('now') WHERE voter_id = ?")
-      .bind(registration.voterName, registration.countryName, a.voter_id).run();
-  }
-  const session = await createSession(c.env.DB, a.voter_id);
-  clearLoginFailures([clientKey, accountKey]);
-  return json(publicUser({ ...a, voter_name: registration.voterName, country_name: registration.countryName }), 200, { "Set-Cookie": sessionCookie(session.raw, session.maxAge) });
-});
 app.post("/api/auth/logout", async c => { const token = cookieValue(c, SESSION_COOKIE); if (token) await c.env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").bind(await sessionHash(token)).run(); return json({ success: true }, 200, { "Set-Cookie": clearSessionCookie() }); });
 app.post("/api/auth/change-password", async c => { const body = z.object({ oldPassword: z.string().min(1), newPassword: z.string().min(4) }).safeParse(await parseJson(c)); if (!body.success) return c.json({ error: "Invalid input" }, 400); const a = await currentAccount(c); if (!a || !(await verifyPassword(body.data.oldPassword, a.password_hash))) return c.json({ error: "Incorrect current password." }, 403); await c.env.DB.prepare("UPDATE voter_accounts SET password_hash = ?, updated_at = datetime('now') WHERE voter_id = ?").bind(await hashPassword(body.data.newPassword), a.voter_id).run(); const session = await createSession(c.env.DB, a.voter_id); return json({ success: true }, 200, { "Set-Cookie": sessionCookie(session.raw, session.maxAge) }); });
 

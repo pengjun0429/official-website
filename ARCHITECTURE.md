@@ -120,11 +120,11 @@ Worker 會在記憶體中快取資料約 5 分鐘，減少對 Google Sheet 的�
 ### 5.3 註冊帳戶
 
 ```text
-瀏覽器提交代表 ID 與密碼
-  → Worker GET Google Sheet 投票資格
-  → 確認代表 ID 合法
-  → Worker 使用 PBKDF2 雜湊密碼
-  → Worker 將帳戶寫入 D1 voter_accounts
+瀏覽器導向 Discord OAuth（identify）
+  → Worker 驗證 state／PKCE 並在伺服器端交換授權碼
+  → Worker 取得 Discord ID，唯讀查詢既有 Google Sheet 註冊名單
+  → 確認 Discord ID 已登記後建立或讀取 D1 voter_accounts
+  → Worker 建立 FUMO session；不寫入或修改 Google Sheet
 ```
 
 ### 5.4 投票
@@ -132,7 +132,7 @@ Worker 會在記憶體中快取資料約 5 分鐘，減少對 Google Sheet 的�
 ```text
 瀏覽器提交投票
   → Worker 驗證代表資格（Google Sheet）
-  → Worker 驗證帳戶密碼（D1）
+  → Worker 驗證 FUMO session（D1）
   → Worker 檢查投票期限與重複投票
   → Worker 將投票寫入 D1 ballots
 ```
@@ -151,9 +151,10 @@ Worker 會在記憶體中快取資料約 5 分鐘，減少對 Google Sheet 的�
 | `GET /api/votes/:id` | D1 | 投票詳情 |
 | `POST /api/votes/:id/ballot` | Google Sheet + D1 | 驗證資格並投票 |
 | `GET /api/votes/:id/results` | D1 | 投票結果 |
-| `POST /api/auth/register` | Google Sheet + D1 | 註冊帳戶 |
-| `POST /api/auth/login` | D1 | 登入 |
-| `POST /api/auth/change-password` | D1 | 修改密碼 |
+| `GET /api/auth/discord/start` | Discord OAuth | 開始登入或註冊授權 |
+| `GET /api/auth/discord/callback` | Discord OAuth + Google Sheet + D1 | 核對已登記 Discord ID 並建立 session |
+| `GET /api/auth/me` | D1 | 讀取目前 session 帳戶 |
+| `POST /api/auth/logout` | D1 | 結束目前 session |
 | `GET /api/documents` | D1 + FUMO session | 列出所有成員共用文件 |
 | `POST /api/documents` | D1 + FUMO session | 新增或更新共用文件 |
 | `DELETE /api/documents/:id` | D1 + FUMO session | 刪除共用文件 |
